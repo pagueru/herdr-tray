@@ -7,7 +7,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"time"
 )
+
+// stopWaitTimeout limita quanto Stop() espera o watchProcess confirmar a
+// saída depois do kill. Sobrescrevível em teste.
+var stopWaitTimeout = 10 * time.Second
 
 // ServerState reflete o ciclo de vida observado de um processo gerenciado.
 type ServerState int
@@ -214,7 +219,13 @@ func (s *ProcessManager) Stop() error {
 		s.mu.Unlock()
 		err := s.runner.KillTree(pid)
 		if ch != nil {
-			<-ch
+			select {
+			case <-ch:
+			case <-time.After(stopWaitTimeout):
+				if err == nil {
+					err = fmt.Errorf("%s: tempo esgotado aguardando o processo encerrar", s.label)
+				}
+			}
 		}
 		s.mu.Lock()
 		s.cmd = nil

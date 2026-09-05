@@ -223,6 +223,59 @@ func TestStopKillsOrphan(t *testing.T) {
 	}
 }
 
+// noKillRunner sobe o processo de verdade (Start real) mas simula um
+// taskkill que falha silenciosamente sem matar nada — reproduz o cenário do
+// TODO-017: watchProcess nunca fecha waitCh porque o processo nunca sai.
+type noKillRunner struct{ osCommandRunner }
+
+func (noKillRunner) KillTree(pid int) error { return nil }
+
+// TestStopTimesOutWhenProcessNeverExits: achado na revisão do oracle
+// (2026-09-05) — antes deste fix, Stop() fazia `<-ch` incondicional; se o
+// kill falhasse com o processo vivo, a UI travava para sempre (busy nunca
+// voltava a false). Este teste prova que Stop() sempre retorna em tempo
+// finito, com erro, mesmo quando o processo gerenciado nunca termina.
+func TestStopTimesOutWhenProcessNeverExits(t *testing.T) {
+	origTimeout := stopWaitTimeout
+	stopWaitTimeout = 100 * time.Millisecond
+	defer func() { stopWaitTimeout = origTimeout }()
+
+	orig := newCmd
+	defer func() { newCmd = orig }()
+	newCmd = func(name string, args ...string) *exec.Cmd {
+		if name == "stub" {
+			return exec.Command("ping", "127.0.0.1", "-n", "30")
+		}
+		return orig(name, args...)
+	}
+
+	pm := NewProcessManager("stub", "stub", nil, "", nil, filepath.Join(t.TempDir(), "stub.log"))
+	pm.readyCheck = func() bool { return true }
+	pm.runner = noKillRunner{}
+
+	if err := pm.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	pid := pm.cmd.Process.Pid
+	defer func() {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	}()
+
+	done := make(chan error, 1)
+	go func() { done <- pm.Stop() }()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Stop deveria retornar erro de timeout quando o processo nunca sai")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop travou além do timeout configurado — busy nunca voltaria a false na UI")
+	}
+}
+
 func TestStartRefusesIfPortBusyByExternal(t *testing.T) {
 	pm := NewProcessManager("stub", "stub", nil, "", nil, filepath.Join(t.TempDir(), "stub.log"))
 	pm.inspector = &mockInspector{open: true, pid: 555, isMe: false}
