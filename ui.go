@@ -52,6 +52,13 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 	// mutex: nenhuma outra goroutine lê/escreve `busy`).
 	busy := false
 	opResult := make(chan opDone, 1)
+	// brokenCache evita rodar `reg query` a cada tick de 5s do ticker: é
+	// recalculado só na montagem do menu e depois de toggleAutostart, não a
+	// cada refreshUI (achado ao vivo em 2026-09-05: reg.exe sem HideWindow
+	// rodando a cada 5s piscava uma janela de console na tela do usuário —
+	// a raiz foi corrigida em hiddenCommand, mas rodar reg.exe pra sempre a
+	// cada 5s continuava sendo desperdício sem necessidade).
+	brokenCache := store.IsBroken()
 
 	startAsync := func(label string, action func() error) {
 		busy = true
@@ -68,7 +75,7 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 		mStop.Disable()
 		systray.SetTooltip("herdr-remote: configuração inválida (ver tray.log)")
 	} else {
-		refreshUI(stack, store, mStart, mStop)
+		refreshUI(stack, mStart, mStop, brokenCache)
 		if autoStart && !stack.IsRunning() {
 			startAsync("iniciando", stack.Start)
 		}
@@ -102,6 +109,7 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 				}
 			case <-mAutostart.ClickedCh:
 				toggleAutostart(mAutostart, store)
+				brokenCache = store.IsBroken()
 			case <-ticker.C:
 				// só reaplica o estado abaixo (RefreshRelay + supervisão + tooltip)
 			case <-mQuit.ClickedCh:
@@ -111,18 +119,18 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 			if stack != nil && !busy {
 				stack.RefreshRelay()
 				stack.ReapOrphanedTunnel()
-				refreshUI(stack, store, mStart, mStop)
+				refreshUI(stack, mStart, mStop, brokenCache)
 			}
 		}
 	}()
 }
 
 // refreshUI atualiza tooltip e habilita/desabilita Start/Stop conforme o
-// estado do Stack, e sinaliza autostart quebrado (caminho gravado no
-// registro não existe mais no disco).
-func refreshUI(stack *Stack, store AutostartStore, mStart, mStop *systray.MenuItem) {
+// estado do Stack, e sinaliza autostart quebrado via `broken` (calculado
+// fora, não a cada chamada — ver comentário de brokenCache em onReady).
+func refreshUI(stack *Stack, mStart, mStop *systray.MenuItem, broken bool) {
 	tooltip := "herdr-remote: " + stack.StatusText()
-	if store.IsBroken() {
+	if broken {
 		tooltip += " · autostart quebrado (caminho não encontrado)"
 	}
 	systray.SetTooltip(tooltip)
