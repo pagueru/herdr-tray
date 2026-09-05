@@ -12,9 +12,26 @@ import (
 	"time"
 )
 
-// newCmd e lookPath são sobrescrevíveis em teste.
-var newCmd = exec.Command
+// lookPath é sobrescrevível em teste.
 var lookPath = exec.LookPath
+
+// newCmd é sobrescrevível em teste e é o único ponto que cria *exec.Cmd
+// neste arquivo. Esconde a janela por padrão: SEM isso, todo comando
+// auxiliar (taskkill, netstat, powershell) chamado a partir do tray
+// (-H=windowsgui, sem console próprio) abre uma janela nova e some,
+// piscando na tela do usuário — achado ao vivo em 2026-09-05 (primeiro em
+// reg.exe via ticker de 5s, depois em taskkill via Stop(), sempre o mesmo
+// padrão: HideWindow faltando num call site novo). Centralizar aqui em vez
+// de repetir SysProcAttr em cada call site evita reintroduzir a classe
+// inteira do bug da próxima vez que alguém rodar `newCmd(...)`.
+var newCmd = func(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
+	}
+	return cmd
+}
 
 // osCommandRunner executa comandos reais do sistema operacional.
 type osCommandRunner struct{}
@@ -29,10 +46,6 @@ func (osCommandRunner) Start(name string, args []string, dir string, env []strin
 	}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
-	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

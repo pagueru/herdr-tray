@@ -3,9 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
-	"syscall"
 )
 
 const (
@@ -48,29 +46,15 @@ func (regStore) Enable() error {
 	if err != nil {
 		return err
 	}
-	if err := hiddenCommand("reg", regAddArgs(runVal, fmt.Sprintf(`"%s" -start-server`, exe))...).Run(); err != nil {
+	if err := newCmd("reg", regAddArgs(runVal, fmt.Sprintf(`"%s" -start-server`, exe))...).Run(); err != nil {
 		return err
 	}
-	_ = hiddenCommand("reg", regDeleteArgs(legacyRunVal)...).Run() // ignora erro: pode já não existir
+	_ = newCmd("reg", regDeleteArgs(legacyRunVal)...).Run() // ignora erro: pode já não existir
 	return nil
 }
 
 func (regStore) Disable() error {
-	return hiddenCommand("reg", regDeleteArgs(runVal)...).Run()
-}
-
-// hiddenCommand monta um exec.Cmd sem janela de console — sem isso, todo
-// `reg.exe` chamado a partir do tray (que roda -H=windowsgui, sem console
-// próprio) abre uma janela nova e some, piscando na tela do usuário a cada
-// invocação (achado ao vivo em 2026-09-05: reg query rodando a cada tick de
-// 5s do ticker da UI piscava um cmd na tela).
-func hiddenCommand(name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
-	}
-	return cmd
+	return newCmd("reg", regDeleteArgs(runVal)...).Run()
 }
 
 func regAddArgs(name, data string) []string {
@@ -86,7 +70,7 @@ func regDeleteArgs(name string) []string {
 }
 
 func readAutostartValue(name string) (string, bool) {
-	out, err := hiddenCommand("reg", regQueryArgs(name)...).Output()
+	out, err := newCmd("reg", regQueryArgs(name)...).Output()
 	if err != nil {
 		return "", false
 	}
