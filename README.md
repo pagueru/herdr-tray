@@ -29,3 +29,22 @@ Matar o processo do tray via Task Manager (`taskkill /F`) não dispara a limpeza
 ```bash
 go build -ldflags="-H=windowsgui" -o herdr-tray.exe .
 ```
+
+## Deploy
+
+O binário que roda de fato (autostart, uso diário) é uma CÓPIA separada em `%LOCALAPPDATA%\herdr-tray\bin\herdr-tray.exe` — não o `herdr-tray.exe` deste repositório. Depois de qualquer rebuild, sincronize antes de considerar o fix em produção (achado ao vivo em 2026-09-05: um fix ficou só no repo, sem redeploy, por uma sessão inteira):
+
+```powershell
+Get-Process -Name "herdr-tray" -ErrorAction SilentlyContinue | Stop-Process -Force
+Copy-Item ".\herdr-tray.exe" "$env:LOCALAPPDATA\herdr-tray\bin\herdr-tray.exe" -Force
+Start-Process -FilePath "$env:LOCALAPPDATA\herdr-tray\bin\herdr-tray.exe"
+```
+
+Confirme que o hash bate antes de reportar um fix como concluído:
+
+```powershell
+Get-FileHash ".\herdr-tray.exe" -Algorithm SHA256
+Get-FileHash "$env:LOCALAPPDATA\herdr-tray\bin\herdr-tray.exe" -Algorithm SHA256
+```
+
+Clicar "Iniciar com o Windows" a partir do exe de desenvolvimento reaponta o autostart de volta pro caminho do repo (`Enable()` usa `os.Executable()`) — sempre testar esse toggle a partir do binário já instalado em `bin\`, nunca do repo.

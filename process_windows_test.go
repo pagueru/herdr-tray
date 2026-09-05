@@ -9,6 +9,25 @@ import (
 	"time"
 )
 
+// TestNewCmdHidesWindow é o guardrail contra a classe de bug que reincidiu
+// duas vezes no mesmo dia (2026-09-05): reg.exe via ticker de 5s, depois
+// taskkill via Stop() — ambos sem HideWindow, piscando console. Os outros
+// testes deste pacote sobrescrevem `newCmd` com stubs próprios (não passam
+// por este código), então só este teste garante que o valor DEFAULT da var
+// de pacote esconde a janela.
+func TestNewCmdHidesWindow(t *testing.T) {
+	cmd := newCmd("cmd", "/c", "exit 0")
+	if cmd.SysProcAttr == nil {
+		t.Fatal("newCmd deveria sempre setar SysProcAttr")
+	}
+	if !cmd.SysProcAttr.HideWindow {
+		t.Fatal("newCmd deveria sempre esconder a janela (HideWindow)")
+	}
+	if cmd.SysProcAttr.CreationFlags&0x08000000 == 0 {
+		t.Fatal("newCmd deveria sempre usar CREATE_NO_WINDOW")
+	}
+}
+
 func TestPortOpenTrue(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
