@@ -172,8 +172,8 @@ type mockInspector struct {
 	isMe bool
 }
 
-func (m *mockInspector) PortOpen(host string, port int) bool { return m.open }
-func (m *mockInspector) PIDOnPort(port int) int               { return m.pid }
+func (m *mockInspector) PortOpen(host string, port int) bool           { return m.open }
+func (m *mockInspector) PIDOnPort(port int) int                        { return m.pid }
 func (m *mockInspector) IsMatchingProcess(pid int, substr string) bool { return m.isMe }
 
 type mockRunner struct{ killed []int }

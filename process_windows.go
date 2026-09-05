@@ -47,7 +47,7 @@ func (osCommandRunner) KillTree(pid int) error {
 type osProcessInspector struct{}
 
 func (osProcessInspector) PortOpen(host string, port int) bool { return portOpen(host, port) }
-func (osProcessInspector) PIDOnPort(port int) int               { return pidOnPort(port) }
+func (osProcessInspector) PIDOnPort(port int) int              { return pidOnPort(port) }
 func (osProcessInspector) IsMatchingProcess(pid int, substr string) bool {
 	return isProcessMatching(pid, substr)
 }
