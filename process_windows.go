@@ -52,8 +52,23 @@ func (osCommandRunner) Start(name string, args []string, dir string, env []strin
 	return cmd, nil
 }
 
+// KillTree mata a árvore do PID. Um erro do taskkill é ignorado quando o
+// processo já não existe mais (race entre o caller checar o cmd e o
+// processo morrer sozinho antes do kill) — o estado desejado já foi
+// alcançado, e reportar isso como falha real é ruído (ERR visto ao vivo em
+// 2026-09-05: "Falha ao parando: exit status 255").
 func (osCommandRunner) KillTree(pid int) error {
-	return newCmd("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
+	err := newCmd("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
+	if err != nil && !processExists(pid) {
+		return nil
+	}
+	return err
+}
+
+// processExists reaproveita a mesma consulta usada para validar órfãos: PID
+// sem CommandLine não existe mais.
+func processExists(pid int) bool {
+	return processCommandLine(pid) != ""
 }
 
 // osProcessInspector inspeciona porta e processo dono via ferramentas do Windows.

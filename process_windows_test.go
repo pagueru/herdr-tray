@@ -9,6 +9,47 @@ import (
 	"time"
 )
 
+// TestKillTreeIgnoresErrorWhenProcessGone: achado ao vivo em 2026-09-05
+// (tray.log: "Falha ao parando: exit status 255") — taskkill falha quando o
+// PID já não existe mais no momento do kill (race entre Stop() checar o cmd
+// e o processo morrer sozinho), mas o estado desejado (processo parado) já
+// tinha sido alcançado. Isso não deveria virar notificação de erro.
+func TestKillTreeIgnoresErrorWhenProcessGone(t *testing.T) {
+	orig := newCmd
+	defer func() { newCmd = orig }()
+	newCmd = func(name string, args ...string) *exec.Cmd {
+		switch name {
+		case "taskkill":
+			return exec.Command("cmd", "/c", "exit 128")
+		case "powershell":
+			return exec.Command("cmd", "/c", "echo.") // CommandLine vazio: processo não encontrado
+		}
+		return orig(name, args...)
+	}
+	r := osCommandRunner{}
+	if err := r.KillTree(99999); err != nil {
+		t.Fatalf("KillTree não deveria propagar erro quando o processo já não existe: %v", err)
+	}
+}
+
+func TestKillTreePropagatesRealError(t *testing.T) {
+	orig := newCmd
+	defer func() { newCmd = orig }()
+	newCmd = func(name string, args ...string) *exec.Cmd {
+		switch name {
+		case "taskkill":
+			return exec.Command("cmd", "/c", "exit 1")
+		case "powershell":
+			return exec.Command("cmd", "/c", "echo SomeCommandLine")
+		}
+		return orig(name, args...)
+	}
+	r := osCommandRunner{}
+	if err := r.KillTree(12345); err == nil {
+		t.Fatal("KillTree deveria propagar erro quando o processo ainda existe")
+	}
+}
+
 // TestNewCmdHidesWindow é o guardrail contra a classe de bug que reincidiu
 // duas vezes no mesmo dia (2026-09-05): reg.exe via ticker de 5s, depois
 // taskkill via Stop() — ambos sem HideWindow, piscando console. Os outros
