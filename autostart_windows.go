@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -36,7 +37,25 @@ func (regStore) IsBroken() bool {
 	if !ok {
 		return false
 	}
-	return !fileExists(exePathFromValue(val))
+	return isBrokenPath(val)
+}
+
+// canonicalExePath é o único caminho de instalação válido em produção (ver
+// README, seção Deploy): o exe do repositório é só para desenvolvimento.
+func canonicalExePath() string {
+	return filepath.Join(os.Getenv("LOCALAPPDATA"), "herdr-tray", "bin", "herdr-tray.exe")
+}
+
+// isBrokenPath reporta quebrado tanto o caso já coberto (arquivo apagado)
+// quanto o achado ao vivo em 2026-09-05: o registro aponta pro exe de
+// desenvolvimento, que existe no disco e por isso passava como "funcionando"
+// mesmo nunca sendo o binário que o usuário realmente atualiza.
+func isBrokenPath(val string) bool {
+	path := exePathFromValue(val)
+	if !fileExists(path) {
+		return true
+	}
+	return !strings.EqualFold(filepath.Clean(path), filepath.Clean(canonicalExePath()))
 }
 
 // Enable registra o exe atual e remove a entrada legada do relay antigo, se
