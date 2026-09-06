@@ -154,9 +154,10 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 			blinkTicker := time.NewTicker(500 * time.Millisecond)
 			defer blinkTicker.Stop()
 			for range blinkTicker.C {
-				// So faz trabalho quando ha alguma sessao bloqueada -- evita
-				// Synchronize+Invalidate 2x/s indefinidamente sem motivo.
-				if sessions.store.PendingCount() == 0 {
+				// So faz trabalho quando ha alguma sessao bloqueada E a
+				// janela esta visivel -- evita Synchronize+Invalidate 2x/s
+				// numa janela escondida que ninguem esta vendo.
+				if sessions.store.PendingCount() == 0 || !sessions.window.Visible() {
 					continue
 				}
 				app.Synchronize(func() {

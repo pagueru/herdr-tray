@@ -6,6 +6,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync/atomic"
+	"time"
 
 	"github.com/getlantern/systray"
 	"github.com/tailscale/walk"
@@ -71,10 +73,45 @@ func main() {
 		if werr != nil {
 			log.Printf("criar janela de sessoes: %v", werr)
 		} else {
-			// onChange roda na goroutine propria do client (Start() -> go
-			// c.run()), entao toda atualizacao de UI passa por Synchronize.
+			// refreshQueued coalesce multiplos onChange em um so Synchronize:
+			// sem isso, o fluxo constante de agent_update do relay real
+			// (varios agentes mudando de status) enfileirava um post por
+			// mensagem e saturava a fila de mensagens da thread principal,
+			// travando o TrackPopupMenu do systray mesmo com a janela
+			// escondida (achado ao vivo em 2026-09-05, confirmado por
+			// isolamento: sem o client, o menu funciona normal).
+			var refreshQueued atomic.Bool
+			var debugRawEvents, debugRefreshes atomic.Int64
+			go func() {
+				t := time.NewTicker(1 * time.Second)
+				defer t.Stop()
+				for range t.C {
+					log.Printf("DEBUG: eventos brutos/s=%d refreshes/s=%d visible=%v",
+						debugRawEvents.Swap(0), debugRefreshes.Swap(0), window.Visible())
+				}
+			}()
 			client := NewSessionClient(stack.SessionsWSURL(), sessionStore, func() {
-				app.Synchronize(sessionModel.refresh)
+				debugRawEvents.Add(1)
+				// So atualiza a UI se a janela estiver aberta: com ela
+				// escondida (o estado normal, so a bandeja visivel), o
+				// SessionStore ja fica atualizado (ApplyMessage roda antes
+				// deste callback) e o proximo "Mostrar sessões" chama
+				// refresh() na abertura.
+				if !window.Visible() {
+					return
+				}
+				if !refreshQueued.CompareAndSwap(false, true) {
+					return // ja ha um refresh enfileirado, nao empilha outro
+				}
+				app.Synchronize(func() {
+					start := time.Now()
+					refreshQueued.Store(false)
+					sessionModel.refresh()
+					debugRefreshes.Add(1)
+					if d := time.Since(start); d > 20*time.Millisecond {
+						log.Printf("DEBUG: refresh lento: %v (rows=%d)", d, sessionModel.RowCount())
+					}
+				})
 			})
 			client.Start()
 			sessions = &sessionsUI{
@@ -96,7 +133,7 @@ func main() {
 	systray.Register(func() {
 		onReady(stack, store, notify, *autostart, sessions, app)
 	}, func() {
-		if sessions != nil {
+		if sessions != nil && sessions.client != nil {
 			sessions.client.Stop()
 		}
 		onExit(stack)
