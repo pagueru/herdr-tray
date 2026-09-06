@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/getlantern/systray"
+	"github.com/tailscale/walk"
 	"golang.org/x/sys/windows"
 )
 
@@ -15,6 +16,18 @@ import (
 var iconFile []byte
 
 var instanceHandle windows.Handle
+
+// sessionsUI agrupa tudo que a janela de sessões precisa, para não passar
+// 6+ parâmetros soltos entre main() e onReady(). nil inteiro quando
+// stack == nil (NewStack falhou) ou a janela não pôde ser criada.
+type sessionsUI struct {
+	window     *walk.MainWindow
+	tableView  *walk.TableView
+	store      *SessionStore
+	model      *sessionTableModel
+	client     *SessionClient
+	blinkPhase *bool
+}
 
 func main() {
 	initLogging()
@@ -36,13 +49,62 @@ func main() {
 	store := regStore{}
 	notify := logNotifier{}
 
+	// walk.InitApp() e a criacao da janela DEVEM rodar na goroutine principal,
+	// antes de systray.Register: o callback onReady do systray roda numa
+	// goroutine separada, e walk.InitApp() exige a goroutine principal
+	// (AssertUIThread). Validado por spike nesta sessao -- ver plano
+	// 2026-09-05-janela-sessoes-herdr-tray.plan.md.
+	app, err := walk.InitApp()
+	if err != nil {
+		log.Fatalf("walk.InitApp: %v", err)
+	}
+
+	var sessions *sessionsUI
+	if stack != nil {
+		sessionStore := NewSessionStore()
+		sessionModel := newSessionTableModel(sessionStore)
+		blinkPhase := new(bool)
+		window, tv, werr := newSessionsWindow(sessionModel, blinkPhase, func(paneID string) {
+			sessionStore.Ack(paneID)
+			app.Synchronize(sessionModel.refresh)
+		})
+		if werr != nil {
+			log.Printf("criar janela de sessoes: %v", werr)
+		} else {
+			// onChange roda na goroutine propria do client (Start() -> go
+			// c.run()), entao toda atualizacao de UI passa por Synchronize.
+			client := NewSessionClient(stack.SessionsWSURL(), sessionStore, func() {
+				app.Synchronize(sessionModel.refresh)
+			})
+			client.Start()
+			sessions = &sessionsUI{
+				window: window, tableView: tv, store: sessionStore,
+				model: sessionModel, client: client, blinkPhase: blinkPhase,
+			}
+		}
+	}
+
 	// O disparo do autostart acontece DENTRO de onReady (após o ícone da
 	// bandeja já existir), não aqui: o readyCheck do relay pode levar até
 	// 45s, e chamar Start() de forma síncrona antes de systray.Run() deixava
 	// o ícone sumido da bandeja por todo esse tempo, sem nenhum sinal pro
 	// usuário de que o app estava vivo (achado da revisão do oracle,
 	// 2026-09-05).
-	systray.Run(func() { onReady(stack, store, notify, *autostart) }, func() { onExit(stack) })
+	//
+	// unlike onReady, onExit runs in the event loop to make sure it has time to
+	// finish before the process terminates -- systray.Register documenta isso.
+	systray.Register(func() {
+		onReady(stack, store, notify, *autostart, sessions, app)
+	}, func() {
+		if sessions != nil {
+			sessions.client.Stop()
+		}
+		onExit(stack)
+		app.Exit(0)
+	})
+
+	log.Printf("chamando app.Run() -- loop unico do processo (tray + janela)")
+	app.Run()
 }
 
 // initLogging redireciona o log do próprio tray para arquivo — com

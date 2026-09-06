@@ -83,7 +83,7 @@ func newSessionsWindow(model *sessionTableModel, blinkPhase *bool, onSelected fu
 	err := MainWindow{
 		AssignTo: &mw,
 		Title:    "Herdr - Sessões",
-		Size:     Size{480, 320},
+		Size:     Size{Width: 480, Height: 320},
 		Layout:   VBox{},
 		Visible:  false,
 		Children: []Widget{
