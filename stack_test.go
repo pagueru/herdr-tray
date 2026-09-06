@@ -163,3 +163,39 @@ func TestNewStackPropagatesInvalidTunnelMode(t *testing.T) {
 		t.Fatal("esperava erro propagado de HERDR_TUNNEL_MODE inválido")
 	}
 }
+
+func TestSessionsWSURLIncludesTokenAndPort(t *testing.T) {
+	env := []string{"HERDR_RELAY_HOST=192.168.1.185", "HERDR_RELAY_TOKEN=abc123", "HERDR_RELAY_PORT=9999", "HERDR_TUNNEL_MODE=none"}
+	s, err := newStackFromEnv(env)
+	if err != nil {
+		t.Fatalf("newStackFromEnv: %v", err)
+	}
+	want := "ws://192.168.1.185:9999/?token=abc123"
+	if got := s.SessionsWSURL(); got != want {
+		t.Fatalf("SessionsWSURL() = %q, want %q", got, want)
+	}
+}
+
+func TestSessionsWSURLDefaultsToLoopbackNoToken(t *testing.T) {
+	env := []string{"HERDR_TUNNEL_MODE=none"}
+	s, err := newStackFromEnv(env)
+	if err != nil {
+		t.Fatalf("newStackFromEnv: %v", err)
+	}
+	want := "ws://127.0.0.1:8375/"
+	if got := s.SessionsWSURL(); got != want {
+		t.Fatalf("SessionsWSURL() = %q, want %q", got, want)
+	}
+}
+
+func TestSessionsWSURLEscapesToken(t *testing.T) {
+	env := []string{"HERDR_TUNNEL_MODE=none", "HERDR_RELAY_TOKEN=a+b=c&d"}
+	s, err := newStackFromEnv(env)
+	if err != nil {
+		t.Fatalf("newStackFromEnv: %v", err)
+	}
+	want := "ws://127.0.0.1:8375/?token=a%2Bb%3Dc%26d"
+	if got := s.SessionsWSURL(); got != want {
+		t.Fatalf("SessionsWSURL() = %q, want %q (token deve ser URL-encoded)", got, want)
+	}
+}

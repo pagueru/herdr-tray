@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -12,8 +13,9 @@ import (
 // depois (soft-fail — se cair, o relay continua rodando local). Stop na
 // ordem inversa: túnel primeiro, depois relay.
 type Stack struct {
-	relay  *ProcessManager
-	tunnel *ProcessManager // nil quando o modo resolvido é "none" ou cloudflared ausente
+	relay      *ProcessManager
+	tunnel     *ProcessManager // nil quando o modo resolvido é "none" ou cloudflared ausente
+	sessionsWS string
 }
 
 // NewStack lê o ambiente real (config.env/secrets.env + os.Environ()) e
@@ -68,7 +70,14 @@ func newStackFromEnv(env []string) (*Stack, error) {
 		return nil, err
 	}
 
-	return &Stack{relay: relay, tunnel: tunnel}, nil
+	sessionsURL := url.URL{Scheme: "ws", Host: fmt.Sprintf("%s:%d", relayHost, port), Path: "/"}
+	if token, _ := envValue(env, "HERDR_RELAY_TOKEN"); token != "" {
+		q := sessionsURL.Query()
+		q.Set("token", token)
+		sessionsURL.RawQuery = q.Encode()
+	}
+
+	return &Stack{relay: relay, tunnel: tunnel, sessionsWS: sessionsURL.String()}, nil
 }
 
 func (s *Stack) Start() error {
@@ -115,6 +124,10 @@ func (s *Stack) ReapOrphanedTunnel() {
 		_ = s.tunnel.Stop()
 	}
 }
+
+// SessionsWSURL é a URL de conexão do cliente WebSocket de sessões (mesmo
+// host/porta/token que o relay já usa, token URL-encoded).
+func (s *Stack) SessionsWSURL() string { return s.sessionsWS }
 
 func (s *Stack) StatusText() string {
 	if s.tunnel == nil {
