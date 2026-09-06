@@ -26,6 +26,15 @@ Matar o processo do tray via Task Manager (`taskkill /F`) não dispara a limpeza
 
 ## Build
 
+### Regenerar o manifest (só ao mudar `winres/winres.json` ou o ícone)
+
+```bash
+go install github.com/tc-hib/go-winres@latest
+"$(go env GOPATH)/bin/go-winres.exe" make --out resource.syso --no-suffix --arch amd64
+```
+
+`resource.syso` é versionado — regenerar só quando `winres/` mudar.
+
 ```bash
 go build -ldflags="-H=windowsgui" -o herdr-tray.exe .
 ```
