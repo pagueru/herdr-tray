@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 	"time"
+
+	"github.com/tailscale/win"
 )
 
 func TestSessionModelRowCountAndValue(t *testing.T) {
@@ -47,6 +49,28 @@ func TestSessionModelIDMatchesPaneID(t *testing.T) {
 	}
 	if id := m.ID(5); id != nil {
 		t.Fatalf("ID fora de faixa deveria devolver nil, got %v", id)
+	}
+}
+
+// TestSetTopmostNeverActivates cobre ERR-20260905-003: SetWindowPos sem
+// SWP_NOACTIVATE ativa a janela (rouba foreground) ao aplicar topmost,
+// quebrando a precondicao documentada do TrackPopupMenu (a janela do
+// systray precisa ser a foreground window) e travando o menu de contexto
+// do tray. Confirmado por teste manual controlado em 2026-09-08: com a
+// flag ausente, o menu trava ao mostrar a janela sessoes; com ela, nao.
+func TestSetTopmostNeverActivates(t *testing.T) {
+	var gotFlags uint32
+	orig := setWindowPosFn
+	defer func() { setWindowPosFn = orig }()
+	setWindowPosFn = func(hWnd, hWndInsertAfter win.HWND, x, y, width, height int32, flags uint32) bool {
+		gotFlags = flags
+		return true
+	}
+
+	setTopmostHWND(0, true)
+
+	if gotFlags&win.SWP_NOACTIVATE == 0 {
+		t.Fatal("setTopmost deve sempre incluir SWP_NOACTIVATE (ver ERR-20260905-003)")
 	}
 }
 

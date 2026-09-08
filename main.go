@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
-	"time"
 
 	"github.com/getlantern/systray"
 	"github.com/tailscale/walk"
@@ -81,17 +80,7 @@ func main() {
 			// escondida (achado ao vivo em 2026-09-05, confirmado por
 			// isolamento: sem o client, o menu funciona normal).
 			var refreshQueued atomic.Bool
-			var debugRawEvents, debugRefreshes atomic.Int64
-			go func() {
-				t := time.NewTicker(1 * time.Second)
-				defer t.Stop()
-				for range t.C {
-					log.Printf("DEBUG: eventos brutos/s=%d refreshes/s=%d visible=%v",
-						debugRawEvents.Swap(0), debugRefreshes.Swap(0), window.Visible())
-				}
-			}()
 			client := NewSessionClient(stack.SessionsWSURL(), sessionStore, func() {
-				debugRawEvents.Add(1)
 				// So atualiza a UI se a janela estiver aberta: com ela
 				// escondida (o estado normal, so a bandeja visivel), o
 				// SessionStore ja fica atualizado (ApplyMessage roda antes
@@ -104,13 +93,8 @@ func main() {
 					return // ja ha um refresh enfileirado, nao empilha outro
 				}
 				app.Synchronize(func() {
-					start := time.Now()
 					refreshQueued.Store(false)
 					sessionModel.refresh()
-					debugRefreshes.Add(1)
-					if d := time.Since(start); d > 20*time.Millisecond {
-						log.Printf("DEBUG: refresh lento: %v (rows=%d)", d, sessionModel.RowCount())
-					}
 				})
 			})
 			client.Start()

@@ -129,11 +129,23 @@ func newSessionsWindow(model *sessionTableModel, blinkPhase *bool, onSelected fu
 	return mw, tv, nil
 }
 
-// setTopmost liga/desliga o always-on-top da janela.
+// setWindowPosFn é indireção para teste (ver TestSetTopmostNeverActivates):
+// SetWindowPos real exige HWND de janela viva, não testável sem GUI.
+var setWindowPosFn = win.SetWindowPos
+
+// setTopmost liga/desliga o always-on-top da janela. SWP_NOACTIVATE é
+// obrigatório: sem ela, SetWindowPos ativa a janela (rouba foreground) toda
+// vez que aplica topmost, o que quebra a precondição documentada do
+// TrackPopupMenu (a janela do systray precisa ser a foreground window) e
+// trava o menu de contexto do tray -- ver ERR-20260905-003.
 func setTopmost(mw *walk.MainWindow, topmost bool) {
+	setTopmostHWND(mw.Handle(), topmost)
+}
+
+func setTopmostHWND(hwnd win.HWND, topmost bool) {
 	pos := win.HWND_NOTOPMOST
 	if topmost {
 		pos = win.HWND_TOPMOST
 	}
-	win.SetWindowPos(mw.Handle(), pos, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE)
+	setWindowPosFn(hwnd, pos, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE)
 }
