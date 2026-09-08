@@ -108,8 +108,9 @@ func (s *SessionStore) Snapshot() []Session {
 	return out
 }
 
-// PendingCount conta sessões em "blocked" -- usado no tooltip do tray e para
-// decidir se o ticker de blink precisa fazer algo neste tick.
+// PendingCount conta sessões em "blocked" -- usado no tooltip do tray, que
+// deve refletir pendências reais mesmo já reconhecidas na tela (Acked só
+// para o blink, não resolve o bloqueio no agente).
 func (s *SessionStore) PendingCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -120,4 +121,20 @@ func (s *SessionStore) PendingCount() int {
 		}
 	}
 	return n
+}
+
+// HasUnackedBlocked conta só sessões "blocked" ainda não reconhecidas --
+// usado pelo ticker de blink para decidir se há algo de fato piscando
+// neste tick. Diferente de PendingCount: uma sessão blocked já Acked não
+// deve mais disparar Invalidate() a cada 500ms (repaint sem mudança visual
+// nenhuma, percebido como flicker).
+func (s *SessionStore) HasUnackedBlocked() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sess := range s.panes {
+		if sess.Status == "blocked" && !sess.Acked {
+			return true
+		}
+	}
+	return false
 }

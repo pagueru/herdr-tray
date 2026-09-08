@@ -64,6 +64,31 @@ func TestSessionStorePendingCountsOnlyBlocked(t *testing.T) {
 	}
 }
 
+// TestSessionStoreHasUnackedBlockedIgnoresAcked cobre o flicker reportado
+// manualmente: o ticker de blink usava PendingCount (inclui Acked) para
+// decidir se chama Invalidate(), entao uma sessao ja reconhecida (parou de
+// piscar vermelho) continuava disparando repaint da tabela inteira a cada
+// 500ms sem nenhuma mudanca visual. HasUnackedBlocked deve ignorar Acked.
+func TestSessionStoreHasUnackedBlockedIgnoresAcked(t *testing.T) {
+	s := NewSessionStore()
+	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p1", Status: "blocked"},
+	}})
+
+	if !s.HasUnackedBlocked() {
+		t.Fatal("sessao blocked recem-chegada deveria contar como nao reconhecida")
+	}
+
+	s.Ack("w1:p1")
+
+	if s.HasUnackedBlocked() {
+		t.Fatal("sessao blocked ja Acked nao deveria mais disparar o blink, mas PendingCount() continua > 0")
+	}
+	if got := s.PendingCount(); got != 1 {
+		t.Fatalf("PendingCount() = %d, want 1 (continua contando pendencia real pro tooltip mesmo Acked)", got)
+	}
+}
+
 func TestSessionStoreAckClearsBlink(t *testing.T) {
 	s := NewSessionStore()
 	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{

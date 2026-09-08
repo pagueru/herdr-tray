@@ -154,10 +154,13 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 			blinkTicker := time.NewTicker(500 * time.Millisecond)
 			defer blinkTicker.Stop()
 			for range blinkTicker.C {
-				// So faz trabalho quando ha alguma sessao bloqueada E a
-				// janela esta visivel -- evita Synchronize+Invalidate 2x/s
-				// numa janela escondida que ninguem esta vendo.
-				if sessions.store.PendingCount() == 0 || !sessions.window.Visible() {
+				// So faz trabalho quando ha alguma sessao bloqueada NAO
+				// reconhecida E a janela esta visivel -- uma sessao ja Acked
+				// nunca muda de cor (blinkColorForRow), entao continuar
+				// chamando Invalidate() so por ela existir é repaint sem
+				// efeito visual, percebido como flicker/"piscando" na janela
+				// inteira mesmo com o vermelho ja tendo parado.
+				if !sessions.store.HasUnackedBlocked() || !sessions.window.Visible() {
 					continue
 				}
 				app.Synchronize(func() {
