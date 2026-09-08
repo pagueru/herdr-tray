@@ -23,12 +23,41 @@ func newSessionTableModel(store *SessionStore) *sessionTableModel {
 	return &sessionTableModel{store: store}
 }
 
-// refresh busca um snapshot novo do store e publica RowsReset -- só deve ser
-// chamado quando os DADOS mudaram de verdade (via SessionClient.onChange ou
-// ao abrir a janela).
+// refresh busca um snapshot novo do store. Só publica RowsReset quando o
+// CONJUNTO de panes mudou (apareceu/sumiu um pane) -- um RowsReset dispara
+// SetCurrentIndex (restaurar seleção via IDProvider), que seta
+// LVIS_FOCUSED no item via LVM_SETITEMSTATE e pode ativar a MainWindow,
+// roubando o foreground do systray e travando o TrackPopupMenu (ver
+// ERR-20260905-003). Quando só o CONTEÚDO de panes já existentes muda
+// (status, tempo), publica RowChanged por linha em vez de reset -- isso
+// nunca mexe em foco/seleção, só repinta.
 func (m *sessionTableModel) refresh() {
-	m.rows = m.store.Snapshot()
+	next := m.store.Snapshot()
+	if samePaneIDs(m.rows, next) {
+		m.rows = next
+		for i := range next {
+			m.PublishRowChanged(i)
+		}
+		return
+	}
+	m.rows = next
 	m.PublishRowsReset()
+}
+
+// samePaneIDs compara duas snapshots pela mesma ordem de PaneID (Snapshot
+// já ordena por PaneID) -- mesmo tamanho e mesmos ids na mesma posição
+// significa "nenhum pane apareceu ou sumiu", independente do resto do
+// conteúdo ter mudado.
+func samePaneIDs(a, b []Session) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].PaneID != b[i].PaneID {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *sessionTableModel) RowCount() int { return len(m.rows) }
@@ -118,6 +147,13 @@ func newSessionsWindow(model *sessionTableModel, blinkPhase *bool, onSelected fu
 	if err != nil {
 		return nil, nil, err
 	}
+
+	// SetExitOnClose(false) é obrigatório mesmo cancelando Closing abaixo:
+	// o WM_CLOSE do MainWindow (mainwindow.go) chama App().Exit()
+	// incondicionalmente após os handlers de Closing rodarem, ignorando
+	// *canceled -- só esse método desliga isso. Sem ele, apertar o "X"
+	// mata o app inteiro (tray incluso) mesmo com a janela "só escondendo".
+	mw.SetExitOnClose(false)
 
 	// Nunca destruir de verdade: fechar o tray inteiro mata a thread via
 	// WM_QUIT (thread-wide), então o "X" da janela só esconde.

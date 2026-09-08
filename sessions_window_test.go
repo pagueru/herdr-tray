@@ -52,6 +52,66 @@ func TestSessionModelIDMatchesPaneID(t *testing.T) {
 	}
 }
 
+// TestRefreshPublishesRowChangedWhenPaneSetIsUnchanged cobre a segunda
+// metade de ERR-20260905-003: um refresh que so atualiza CONTEUDO de panes
+// ja existentes (status, tempo) nao pode disparar RowsReset -- isso
+// dispara SetCurrentIndex/LVIS_FOCUSED no walk e pode roubar o foreground
+// da MainWindow, travando o TrackPopupMenu do systray (confirmado por
+// teste manual controlado). Deve publicar RowChanged por linha em vez
+// disso.
+func TestRefreshPublishesRowChangedWhenPaneSetIsUnchanged(t *testing.T) {
+	store := NewSessionStore()
+	store.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p1", Status: "working"},
+		{PaneID: "w1:p2", Status: "idle"},
+	}})
+	m := newSessionTableModel(store)
+	m.refresh() // primeiro refresh: conjunto novo, RowsReset esperado (nao contado abaixo)
+
+	var resetCount int
+	var changedRows []int
+	m.RowsReset().Attach(func() { resetCount++ })
+	m.RowChanged().Attach(func(row int) { changedRows = append(changedRows, row) })
+
+	// Mesmo conjunto de PaneID, so o status de um pane mudou.
+	store.ApplyMessage(RelayMessage{Type: "agent_update", Agent: &PanePayload{
+		PaneID: "w1:p1", Status: "blocked",
+	}})
+	m.refresh()
+
+	if resetCount != 0 {
+		t.Fatalf("resetCount = %d, want 0 (conjunto de panes nao mudou)", resetCount)
+	}
+	if len(changedRows) != 2 {
+		t.Fatalf("changedRows = %v, want 2 linhas notificadas", changedRows)
+	}
+}
+
+// TestRefreshPublishesRowsResetWhenPaneSetChanges cobre o caso em que um
+// pane aparece/some -- ai sim precisa de RowsReset, unico jeito do walk
+// saber que o numero de linhas mudou.
+func TestRefreshPublishesRowsResetWhenPaneSetChanges(t *testing.T) {
+	store := NewSessionStore()
+	store.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p1", Status: "working"},
+	}})
+	m := newSessionTableModel(store)
+	m.refresh()
+
+	var resetCount int
+	m.RowsReset().Attach(func() { resetCount++ })
+
+	store.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p1", Status: "working"},
+		{PaneID: "w1:p2", Status: "idle"},
+	}})
+	m.refresh()
+
+	if resetCount != 1 {
+		t.Fatalf("resetCount = %d, want 1 (pane novo apareceu)", resetCount)
+	}
+}
+
 // TestSetTopmostNeverActivates cobre ERR-20260905-003: SetWindowPos sem
 // SWP_NOACTIVATE ativa a janela (rouba foreground) ao aplicar topmost,
 // quebrando a precondicao documentada do TrackPopupMenu (a janela do
