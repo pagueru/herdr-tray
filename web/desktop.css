@@ -4,15 +4,23 @@
    variaveis de cor sao as da propria pagina, entao o tema dela continua
    valendo nos dois modos. */
 
-/* O layout mobile centraliza a lista num container estreito. A largura real
-   da janela e o unico ganho que nao vem do override de JS. */
+/* O layout mobile centraliza a lista num container estreito, e o limite mora
+   no BODY, nao na lista: app.css seta `body { max-width: 960px }` em
+   >=768px e 1100px em >=1200px. Sobrescrever so #agents nao tem efeito
+   nenhum -- levou uma verificacao ao vivo pra achar. A largura real da
+   janela e o unico ganho que nao vem do override de JS. */
+body {
+  max-width: none !important;
+  padding: 0 12px !important;
+}
 #agentListView, #agents {
   max-width: none !important;
   width: 100% !important;
 }
+/* Sem padding proprio: o do body ja alinha a lista com o header. */
 #agents {
   display: block !important;
-  padding: 0 12px !important;
+  padding: 0 !important;
 }
 
 /* Uma sessao por linha, colunas alinhadas: dot, pane, harness, status,
