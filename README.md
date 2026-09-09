@@ -63,6 +63,8 @@ Lê `~/.config/herdr-remote/config.env` e `secrets.env`: `HERDR_RELAY_HOST`, `HE
 
 Matar o processo do tray via Task Manager (`taskkill /F`) não dispara a limpeza — relay e túnel ficam órfãos rodando. Use "Parar relay + túnel" no menu antes. Mesmo trade-off aceito em `opencode-tray`.
 
+O spawn da janela usa o `newCmd` normal, com `HideWindow` e `CREATE_NO_WINDOW` como todo o resto do projeto: medido em 2026-09-09 que a janela do WebView2 aparece mesmo assim, porque o `go-webview2` chama `ShowWindow(SW_SHOW)` explicitamente e isso vence o `wShowWindow` do `STARTUPINFO`. Não crie variante sem esses flags para processo com janela — não é necessário.
+
 Ao testar um build local, encerre a instância de teste por PID (`taskkill /PID <pid>`), NUNCA por nome de imagem (`/IM herdr-tray.exe`): o `/IM` mata também a instância de produção do autostart. Confira antes com `Get-Process -Name herdr-tray`.
 
 Clicar em "Mostrar sessões" com a janela já aberta não a traz para frente — só evita abrir uma segunda. Trazer para frente exigiria `SetForegroundWindow` de outro processo, sujeito às regras de foreground do Windows.

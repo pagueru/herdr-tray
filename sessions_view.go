@@ -92,7 +92,13 @@ func (s *sessionsSpawner) Show(url string, topmost bool) error {
 	if s.alive() {
 		return nil
 	}
-	cmd := newGUICmd(s.exePath, sessionsArgs(url, topmost)...)
+	// newCmd (com HideWindow + CREATE_NO_WINDOW), e não uma variante sem esses
+	// flags: MEDIDO em 2026-09-09 que a janela do WebView2 aparece normalmente
+	// mesmo assim (`visivel=True`, rect válido), porque o go-webview2 chama
+	// ShowWindow(SW_SHOW) explicitamente e isso vence o wShowWindow do
+	// STARTUPINFO. Manter o caminho único do pattern do projeto vale mais que
+	// uma exceção que não compra nada.
+	cmd := newCmd(s.exePath, sessionsArgs(url, topmost)...)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("abrir janela de sessoes: %w", err)
 	}

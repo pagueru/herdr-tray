@@ -57,3 +57,72 @@ func TestDecodeInvalidJSON(t *testing.T) {
 		t.Fatal("decodeRelayMessage deveria falhar com JSON inválido")
 	}
 }
+
+// A mensagem "blocked" do relay usa o MESMO nome de campo com outro tipo:
+// `agent` é a string do harness ("claude"), não o objeto de pane que vem em
+// "agent_update" (ver herdr-remote/relay/herdr_relay.py, blocked_message).
+// Um decoder que assume objeto sempre falha e descarta a mensagem inteira --
+// era o `cannot unmarshal string into Go struct field RelayMessage.agent`
+// que aparecia no tray.log (LRN-20260909-003).
+func TestDecodeBlockedComAgentString(t *testing.T) {
+	raw := []byte(`{
+		"type": "blocked",
+		"pane_id": "w6:p4",
+		"agent": "claude",
+		"project": "herdr-tray",
+		"host": "local",
+		"prompt": "Escolha uma opcao",
+		"prompt_id": "abc123",
+		"interaction": "prompt"
+	}`)
+
+	msg, err := decodeRelayMessage(raw)
+	if err != nil {
+		t.Fatalf("mensagem blocked não deveria falhar na decodificação: %v", err)
+	}
+	if msg.Type != "blocked" {
+		t.Errorf("Type = %q, want blocked", msg.Type)
+	}
+	if msg.Agent != nil {
+		t.Error("com `agent` string, o ponteiro de pane deve ficar nil, não inventar pane")
+	}
+}
+
+func TestDecodeAgentUpdateContinuaFuncionando(t *testing.T) {
+	raw := []byte(`{"type":"agent_update","agent":{"pane_id":"w6:p4","agent":"claude","status":"working","title":"T"}}`)
+	msg, err := decodeRelayMessage(raw)
+	if err != nil {
+		t.Fatalf("decodeRelayMessage: %v", err)
+	}
+	if msg.Agent == nil {
+		t.Fatal("agent_update deve popular o pane")
+	}
+	if msg.Agent.PaneID != "w6:p4" || msg.Agent.Status != "working" || msg.Agent.Agent != "claude" {
+		t.Errorf("pane decodificado errado: %+v", *msg.Agent)
+	}
+}
+
+func TestDecodeAgentObjetoMalformadoAindaEhErro(t *testing.T) {
+	// Tolerar string não pode virar tolerar QUALQUER coisa: um objeto com
+	// campo de tipo errado segue sendo erro, senão o merge receberia zero-value
+	// achando que o relay mandou isso.
+	raw := []byte(`{"type":"agent_update","agent":{"pane_id":123}}`)
+	if _, err := decodeRelayMessage(raw); err == nil {
+		t.Error("objeto malformado deveria continuar sendo erro de decodificação")
+	}
+}
+
+func TestDecodeAgentNuloOuAusente(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"sessions"}`,
+		`{"type":"agent_update","agent":null}`,
+	} {
+		msg, err := decodeRelayMessage([]byte(raw))
+		if err != nil {
+			t.Errorf("%s: erro inesperado: %v", raw, err)
+		}
+		if msg.Agent != nil {
+			t.Errorf("%s: Agent deveria ser nil", raw)
+		}
+	}
+}
