@@ -186,6 +186,14 @@ func newSessionsWindow(model *sessionTableModel, blinkPhase *bool, theme *Theme,
 		return nil, nil, err
 	}
 
+	// walk.NewMainWindowWithCfg cria ToolBar e StatusBar nativos por padrão,
+	// mesmo sem nenhum item configurado -- a ToolBar vazia ainda ocupa uma
+	// faixa cinza entre o título da janela e o Layout (VBox com a
+	// TableView), que o operador via como "cabeçalho cortado". Nenhuma das
+	// duas serve para esta janela utilitária.
+	mw.ToolBar().SetVisible(false)
+	mw.StatusBar().SetVisible(false)
+
 	// SetExitOnClose(false) é obrigatório mesmo cancelando Closing abaixo:
 	// o WM_CLOSE do MainWindow (mainwindow.go) chama App().Exit()
 	// incondicionalmente após os handlers de Closing rodarem, ignorando
