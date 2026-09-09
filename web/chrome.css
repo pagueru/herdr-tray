@@ -1,0 +1,85 @@
+/* Barra de titulo propria da janela de sessoes: o header que a pagina do
+   relay ja desenha passa a ser a barra unica, com os controles de janela na
+   direita.
+
+   Folha SEPARADA do desktop.css de proposito: o toggle desktop/mobile
+   desliga o <style> do layout, e se os controles morassem lá, alternar para
+   mobile deixaria a janela sem barra nativa E sem botao de fechar. Esta
+   folha nunca e desligada. */
+
+/* A regiao de drag e o header inteiro. `app-region: drag` e o caminho
+   declarativo do WebView2/Chromium; o handler de mousedown em desktop.js e o
+   que de fato funciona no Windows (o mesmo motivo pelo qual o agent-inbox
+   precisou do fallback de startDragging), e os dois coexistem sem conflito. */
+.header {
+  app-region: drag;
+  -webkit-app-region: drag;
+  /* Sem a barra nativa, o header e a unica coisa acima da lista: um pouco de
+     folga no topo compensa a moldura que saiu. */
+  padding-top: 2px !important;
+}
+
+/* Nada interativo dentro do header pode ser regiao de drag, ou o clique
+   arrasta a janela em vez de acionar o controle. */
+.header button,
+.header a,
+.header input,
+.header select,
+.header [role="button"],
+.header .session-picker,
+#dskBtn,
+#dsk-winctl {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+/* Controles de janela: sempre na QUINA da janela, por convencao do Windows.
+   `fixed` em vez de fluir no header de proposito: no modo mobile o body
+   volta a ter max-width e centraliza, e uns controles de janela flutuando a
+   170px da borda ficam simplesmente errados. Fixed os prende na quina nos
+   dois modos, ao custo de reservar espaco no header (padding-right abaixo). */
+#dsk-winctl {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 50;
+  height: var(--header-h, 44px);
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+}
+
+/* O espaco que os controles ocupam sai do header, senao o conteudo dele
+   (relogio, engrenagem, toggle) passa por baixo dos botoes. */
+.header {
+  padding-right: 145px !important;
+}
+
+#dsk-winctl button {
+  width: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--muted, #888);
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets", ui-sans-serif, sans-serif;
+  font-size: 10px;
+  line-height: 1;
+  cursor: default;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+#dsk-winctl button:hover {
+  background: color-mix(in srgb, var(--text, #fff) 10%, transparent);
+  color: var(--text, #fff);
+}
+
+/* Vermelho só no fechar, e só no hover: é a convenção do Windows e evita que
+   o botao mais destrutivo fique gritando o tempo todo. */
+#dsk-winctl button[data-win="close"]:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+
+#dsk-winctl button:focus-visible {
+  outline: 1px solid var(--muted, #888);
+  outline-offset: -3px;
+}

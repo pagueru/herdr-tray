@@ -162,6 +162,10 @@ func runSessionsWindow(url string, topmost bool) {
 	}
 	defer w.Destroy()
 
+	hwnd := win.HWND(uintptr(w.Window()))
+	bindWindowChrome(w, hwnd)
+	applyDarkTitleBar(hwnd)
+
 	// Init roda antes de qualquer script do documento e persiste por
 	// navegação/reload -- é o AddScriptToExecuteOnDocumentCreated do
 	// CoreWebView2. O override espera as funções da página aparecerem (ver
@@ -169,11 +173,44 @@ func runSessionsWindow(url string, topmost bool) {
 	w.Init(overrideScript())
 
 	if topmost {
-		setTopmostHWND(win.HWND(uintptr(w.Window())), true)
+		setTopmostHWND(hwnd, true)
 	}
 
 	w.Navigate(url)
 	w.Run()
+}
+
+// bindWindowChrome expõe ao JS o que a barra de título própria precisa.
+//
+// A remoção da barra nativa NÃO acontece aqui: quem dispara é o
+// `winChromeReady` que o override chama depois de ter injetado os controles e
+// o handler de drag. Se o script não rodar (upstream mudou o header, CSP,
+// erro de JS), a barra nativa fica -- em vez de uma janela sem barra e sem
+// botão de fechar.
+func bindWindowChrome(w webview2.WebView, hwnd win.HWND) {
+	// Dispatch põe a chamada na thread de UI: os binds rodam na thread do
+	// WebView2, e mexer no estilo/posição da janela de fora dela é corrida.
+	bind := func(name string, fn func()) {
+		if err := w.Bind(name, func() { w.Dispatch(fn) }); err != nil {
+			log.Printf("bind %s: %v", name, err)
+		}
+	}
+	bind("winDrag", func() { startWindowDrag(hwnd) })
+
+	// Canal de diagnóstico do override: sem console acessível de fora do
+	// WebView2, é o único jeito de saber se um handler do JS disparou.
+	if err := w.Bind("winLog", func(msg string) { log.Printf("[dsk] %s", msg) }); err != nil {
+		log.Printf("bind winLog: %v", err)
+	}
+	bind("winMinimize", func() { minimizeWindow(hwnd) })
+	bind("winToggleMaximize", func() { toggleMaximizeWindow(hwnd) })
+	bind("winClose", func() { w.Terminate() })
+	bind("winChromeReady", func() { removeNativeTitleBar(hwnd) })
+
+	// Sem Dispatch: é leitura, e o JS espera o valor de retorno.
+	if err := w.Bind("winIsMaximized", func() bool { return win.IsZoomed(hwnd) }); err != nil {
+		log.Printf("bind winIsMaximized: %v", err)
+	}
 }
 
 // sessionsDataPath é o perfil do WebView2, ao lado do log do tray.

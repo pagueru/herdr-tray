@@ -19,6 +19,17 @@ App de bandeja do Windows (Go) que inicia e para o relay + túnel do `herdr-remo
 Não é UI nativa: é a web UI que o relay do `herdr-remote` já serve, carregada num WebView2 e adaptada por um override próprio (`web/desktop.css` + `web/desktop.js`, embutidos no binário via `go:embed`). O override redefine `agentCard` da página para render em linha de tabela (Pane/Agent/Status/HH:MM/Título) e injeta uma folha de estilo; nada no repositório do `herdr-remote` é tocado, então `git pull` do upstream nunca conflita. Se o override estourar (upstream mudou um campo ou uma função), ele cai no card original em vez de esvaziar a lista.
 
 - `Ctrl+Shift+D` ou o botão no header alterna entre o layout de desktop e o original. A escolha fica no `localStorage` da página (`herdr_dsk_mode`).
+
+### Barra de título própria
+
+A barra de título nativa é removida e o header que a página já desenha passa a ser a barra única (ganho de ~30px e uma barra em vez de duas), com os controles de janela injetados na quina — mesmo padrão do `agent-inbox`. Detalhes que importam:
+
+- A remoção da barra nativa (`WS_CAPTION`) só acontece DEPOIS de o override injetar os controles e o handler de drag, via o bind `winChromeReady`. Se o script não rodar (upstream mudou o header, erro de JS), a barra nativa fica: nunca uma janela sem barra e sem botão de fechar.
+- `WS_THICKFRAME` é mantido, então o resize pela borda continua funcionando. Duplo clique no header maximiza/restaura, reposto no JS porque some junto com a barra.
+- Arrastar usa `winDrag` → `ReleaseCapture()` + `SendMessage(WM_NCLBUTTONDOWN, HTCAPTION)`, e não o `app-region: drag` do CSS, que não é confiável no WebView2 (o `agent-inbox` precisou do mesmo fallback).
+- O CSS dos controles vive em `web/chrome.css`, folha SEPARADA do `web/desktop.css`: o toggle desktop/mobile desliga o `<style>` do layout, e os controles não podem ir junto.
+- `winLog(msg)` é um bind de diagnóstico: escreve em `tray.log` com prefixo `[dsk]`. É o único jeito de ver o que o override fez sem devtools.
+- O que se perdeu junto com a barra nativa: o menu de snap layouts do Win11 (hover no botão maximizar) e o menu de sistema no clique direito da barra. Recuperá-los exigiria `WM_NCCALCSIZE`, que precisa subclassar o WndProc do `go-webview2` (avaliado e descartado no ADR-014).
 - `HERDR_TRAY_DEBUG=1` abre a janela com o devtools do WebView2 — o caminho para inspecionar o override sem Chrome externo.
 - Mexer no CSS/JS exige rebuild: os arquivos são embutidos no exe, não lidos do disco.
 - Perfil do WebView2 em `%LOCALAPPDATA%\herdr-tray\webview` (é o que faz o `localStorage` sobreviver entre aberturas).
