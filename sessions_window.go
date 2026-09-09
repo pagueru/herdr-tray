@@ -6,6 +6,27 @@ import (
 	"github.com/tailscale/win"
 )
 
+const (
+	sessionsRowHeightPx    = 22
+	sessionsHeaderHeightPx = 24
+	sessionsMinHeightPx    = 120
+	sessionsMaxHeightPx    = 600
+)
+
+// heightForRowCount calcula a altura da janela de sessões pelo número de
+// linhas, com um mínimo (poucas linhas sempre visíveis) e um máximo
+// (acima disso, rola a lista normalmente em vez de crescer sem limite).
+func heightForRowCount(rows int) int {
+	h := sessionsHeaderHeightPx + rows*sessionsRowHeightPx
+	if h < sessionsMinHeightPx {
+		return sessionsMinHeightPx
+	}
+	if h > sessionsMaxHeightPx {
+		return sessionsMaxHeightPx
+	}
+	return h
+}
+
 // sessionTableModel adapta o SessionStore para a interface walk.TableModel
 // (e walk.IDProvider, via ID() abaixo). rows é a cópia congelada do
 // snapshot no momento do último refresh() -- só refresh() deve mudar rows,
@@ -13,8 +34,9 @@ import (
 // no model, para não desfazer a seleção do operador a cada 500ms).
 type sessionTableModel struct {
 	walk.TableModelBase
-	store *SessionStore
-	rows  []Session
+	store             *SessionStore
+	rows              []Session
+	onRowCountChanged func(int)
 }
 
 func newSessionTableModel(store *SessionStore) *sessionTableModel {
@@ -40,6 +62,9 @@ func (m *sessionTableModel) refresh() {
 	}
 	m.rows = next
 	m.PublishRowsReset()
+	if m.onRowCountChanged != nil {
+		m.onRowCountChanged(len(next))
+	}
 }
 
 // samePaneIDs compara duas snapshots pela mesma ordem de PaneID (Snapshot

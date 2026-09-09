@@ -100,6 +100,9 @@ func main() {
 				})
 			})
 			client.Start()
+			sessionModel.onRowCountChanged = func(n int) {
+				_ = window.SetHeightPixels(heightForRowCount(n))
+			}
 			sessions = &sessionsUI{
 				window: window, tableView: tv, store: sessionStore,
 				model: sessionModel, client: client, blinkPhase: blinkPhase,

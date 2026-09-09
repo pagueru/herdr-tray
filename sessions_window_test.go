@@ -161,3 +161,20 @@ func TestBlinkColorForRow(t *testing.T) {
 		t.Fatal("sessao nao-bloqueada nao deveria piscar")
 	}
 }
+
+func TestHeightForRowCountClampsToMinAndMax(t *testing.T) {
+	cases := []struct {
+		rows int
+		want int
+	}{
+		{0, sessionsMinHeightPx},
+		{1, sessionsMinHeightPx}, // 24 + 1*22 = 46, abaixo do minimo
+		{20, 24 + 20*22},         // dentro da faixa, sem clamp
+		{100, sessionsMaxHeightPx},
+	}
+	for _, c := range cases {
+		if got := heightForRowCount(c.rows); got != c.want {
+			t.Fatalf("heightForRowCount(%d) = %d, want %d", c.rows, got, c.want)
+		}
+	}
+}
