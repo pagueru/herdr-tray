@@ -3,8 +3,11 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
+	"path/filepath"
 
+	webview2 "github.com/jchv/go-webview2"
 	"github.com/tailscale/win"
 	"golang.org/x/sys/windows"
 )
@@ -125,4 +128,61 @@ func (s *sessionsSpawner) stop() {
 	if err := s.cmd.Process.Kill(); err != nil {
 		log.Printf("encerrar janela de sessoes: %v", err)
 	}
+}
+
+// runSessionsWindow é o modo --sessions: abre a janela WebView2 na web UI do
+// relay, injeta o override e bloqueia até a janela fechar. Roda em PROCESSO
+// SEPARADO do tray, e é isso que elimina a classe de bug do
+// ERR-20260905-003: o message loop do WebView2 e o do systray nunca dividem
+// a mesma thread, e fechar a janela não pode derrubar o tray.
+func runSessionsWindow(url string, topmost bool) {
+	if !acquireSessionsInstance() {
+		log.Printf("janela de sessoes ja esta aberta")
+		return
+	}
+
+	w := webview2.NewWithOptions(webview2.WebViewOptions{
+		Debug: sessionsDebug(),
+		// DataPath fixo mantém o localStorage da página entre execuções --
+		// é onde o modo do toggle (herdr_dsk_mode) e as preferências da
+		// própria UI do relay ficam guardados. Sem isso, cada abertura
+		// começaria em branco.
+		DataPath:  sessionsDataPath(),
+		AutoFocus: true,
+		WindowOptions: webview2.WindowOptions{
+			Title:  "herdr — sessões",
+			Width:  sessionsWindowWidth,
+			Height: sessionsWindowHeight,
+			Center: true,
+		},
+	})
+	if w == nil {
+		log.Printf("criar webview: runtime WebView2 ausente?")
+		return
+	}
+	defer w.Destroy()
+
+	// Init roda antes de qualquer script do documento e persiste por
+	// navegação/reload -- é o AddScriptToExecuteOnDocumentCreated do
+	// CoreWebView2. O override espera as funções da página aparecerem (ver
+	// waitFor em web/desktop.js).
+	w.Init(overrideScript())
+
+	if topmost {
+		setTopmostHWND(win.HWND(uintptr(w.Window())), true)
+	}
+
+	w.Navigate(url)
+	w.Run()
+}
+
+// sessionsDataPath é o perfil do WebView2, ao lado do log do tray.
+func sessionsDataPath() string {
+	return filepath.Join(os.Getenv("LOCALAPPDATA"), "herdr-tray", "webview")
+}
+
+// sessionsDebug liga o devtools da janela quando HERDR_TRAY_DEBUG está
+// setada -- o caminho para inspecionar o override sem Chrome externo.
+func sessionsDebug() bool {
+	return os.Getenv("HERDR_TRAY_DEBUG") != ""
 }
