@@ -10,7 +10,10 @@ import (
 func TestSessionModelRowCountAndValue(t *testing.T) {
 	store := NewSessionStore()
 	store.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
-		{PaneID: "w1:p1", Status: "working", Title: "Fazendo algo", LastActiveAt: time.Now().UnixMilli()},
+		{
+			PaneID: "w1:p1", Agent: "claude", Status: "working", Title: "Fazendo algo",
+			LastActiveAt: time.Date(2026, 9, 8, 14, 31, 0, 0, time.Local).UnixMilli(),
+		},
 	}})
 
 	m := newSessionTableModel(store)
@@ -20,10 +23,16 @@ func TestSessionModelRowCountAndValue(t *testing.T) {
 		t.Fatalf("RowCount() = %d, want 1", m.RowCount())
 	}
 	if v := m.Value(0, 0); v != "w1:p1" {
-		t.Fatalf("Value(0,0) = %v, want w1:p1", v)
+		t.Fatalf("Value(0,0) = %v, want w1:p1 (coluna Pane)", v)
 	}
-	if v := m.Value(0, 1); v != "working" {
-		t.Fatalf("Value(0,1) = %v, want working", v)
+	if v := m.Value(0, 1); v != "claude" {
+		t.Fatalf("Value(0,1) = %v, want claude (coluna Agent)", v)
+	}
+	if v := m.Value(0, 2); v != "working · 14:31" {
+		t.Fatalf(`Value(0,2) = %v, want "working · 14:31" (coluna Status com horario)`, v)
+	}
+	if v := m.Value(0, 3); v != "Fazendo algo" {
+		t.Fatalf("Value(0,3) = %v, want Fazendo algo (coluna Titulo)", v)
 	}
 }
 

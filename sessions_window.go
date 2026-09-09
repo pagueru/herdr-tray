@@ -1,8 +1,6 @@
 package main
 
 import (
-	"time"
-
 	"github.com/tailscale/walk"
 	. "github.com/tailscale/walk/declarative"
 	"github.com/tailscale/win"
@@ -82,11 +80,11 @@ func (m *sessionTableModel) Value(row, col int) interface{} {
 	case 0:
 		return r.PaneID
 	case 1:
-		return r.Status
+		return r.Agent
 	case 2:
-		return r.Title
+		return r.StatusLine()
 	case 3:
-		return r.Since().Round(time.Second).String()
+		return r.Title
 	}
 	return ""
 }
@@ -120,10 +118,10 @@ func newSessionsWindow(model *sessionTableModel, blinkPhase *bool, onSelected fu
 				AssignTo: &tv,
 				Model:    model,
 				Columns: []TableViewColumn{
-					{Title: "Pane"},
-					{Title: "Status"},
-					{Title: "Título"},
-					{Title: "Tempo"},
+					{Title: "Pane", Width: 76},
+					{Title: "Agent", Width: 58},
+					{Title: "Status", Width: 154},
+					{Title: "Título", Width: 176},
 				},
 				StyleCell: func(style *walk.CellStyle) {
 					row := style.Row()
