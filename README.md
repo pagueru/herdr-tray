@@ -54,6 +54,11 @@ go install github.com/tc-hib/go-winres@latest
 go build -ldflags="-H=windowsgui" -o herdr-tray.exe .
 ```
 
+Duas armadilhas ao redor deste comando:
+
+- `go build ./...` (o comando do gate de verificação) também gera `herdr-tray.exe` na raiz, mas SEM o `-ldflags="-H=windowsgui"` — sobrescreve o binário bom por um com console. Depois de rodar o gate, rebuilde com a linha acima antes de deployar.
+- Build Go não é reproduzível bit a bit sem `-trimpath`: dois builds do mesmo commit dão hashes diferentes. Só compare o hash no ATO da cópia (origem contra destino, abaixo); recompilar para conferir contra produção sempre acusa divergência falsa.
+
 ## Deploy
 
 O binário que roda de fato (autostart, uso diário) é uma CÓPIA separada em `%LOCALAPPDATA%\herdr-tray\bin\herdr-tray.exe` — não o `herdr-tray.exe` deste repositório. Depois de qualquer rebuild, sincronize antes de considerar o fix em produção (achado ao vivo em 2026-09-05: um fix ficou só no repo, sem redeploy, por uma sessão inteira):
