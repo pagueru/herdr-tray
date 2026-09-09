@@ -6,10 +6,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 
 	"github.com/getlantern/systray"
-	"github.com/tailscale/walk"
 	"golang.org/x/sys/windows"
 )
 
@@ -18,17 +16,14 @@ var iconFile []byte
 
 var instanceHandle windows.Handle
 
-// sessionsUI agrupa tudo que a janela de sessões precisa, para não passar
-// 6+ parâmetros soltos entre main() e onReady(). nil inteiro quando
-// stack == nil (NewStack falhou) ou a janela não pôde ser criada.
+// sessionsUI agrupa o que o tray precisa saber sobre sessões: o store que
+// alimenta a contagem de pendências no tooltip, o cliente que o mantém
+// atualizado, a URL da web UI e o dono do processo da janela.
 type sessionsUI struct {
-	window     *walk.MainWindow
-	tableView  *walk.TableView
-	store      *SessionStore
-	model      *sessionTableModel
-	client     *SessionClient
-	blinkPhase *bool
-	theme      *Theme
+	store   *SessionStore
+	client  *SessionClient
+	url     string
+	spawner *sessionsSpawner
 }
 
 func main() {
@@ -36,7 +31,20 @@ func main() {
 
 	autostart := flag.Bool("start-server", false,
 		"inicia o relay e o túnel junto com o app (usado pelo autostart)")
+	sessionsMode := flag.Bool("sessions", false,
+		"abre a janela de sessões (modo interno, usado pelo próprio tray)")
+	sessionsURL := flag.String("url", "", "URL da web UI do relay (com --sessions)")
+	sessionsTopmost := flag.Bool("topmost", false, "abre a janela sempre visível (com --sessions)")
 	flag.Parse()
+
+	if *sessionsMode {
+		// Modo janela: processo separado, spawnado pelo tray. ANTES do mutex
+		// de instância única de propósito -- o mutex `Local\herdr-tray` é do
+		// tray, e o filho o encontraria já tomado pelo pai, se declararia
+		// segunda instância e sairia sem abrir nada.
+		runSessionsWindow(*sessionsURL, *sessionsTopmost)
+		return
+	}
 
 	if !acquireSingleInstance() {
 		log.Printf("outra instância do herdr-tray já está em execução")
@@ -51,62 +59,22 @@ func main() {
 	store := regStore{}
 	notify := logNotifier{}
 
-	// walk.InitApp() e a criacao da janela DEVEM rodar na goroutine principal,
-	// antes de systray.Register: o callback onReady do systray roda numa
-	// goroutine separada, e walk.InitApp() exige a goroutine principal
-	// (AssertUIThread). Validado por spike nesta sessao -- ver plano
-	// 2026-09-05-janela-sessoes-herdr-tray.plan.md.
-	app, err := walk.InitApp()
-	if err != nil {
-		log.Fatalf("walk.InitApp: %v", err)
-	}
-
 	var sessions *sessionsUI
 	if stack != nil {
-		sessionStore := NewSessionStore()
-		sessionModel := newSessionTableModel(sessionStore)
-		blinkPhase := new(bool)
-		activeTheme := themeByName(LoadThemeName())
-		window, tv, werr := newSessionsWindow(sessionModel, blinkPhase, &activeTheme, func(paneID string) {
-			sessionStore.Ack(paneID)
-			app.Synchronize(sessionModel.refresh)
-		})
-		if werr != nil {
-			log.Printf("criar janela de sessoes: %v", werr)
+		exePath, exeErr := os.Executable()
+		if exeErr != nil {
+			log.Printf("descobrir o proprio executavel: %v", exeErr)
 		} else {
-			// refreshQueued coalesce multiplos onChange em um so Synchronize:
-			// sem isso, o fluxo constante de agent_update do relay real
-			// (varios agentes mudando de status) enfileirava um post por
-			// mensagem e saturava a fila de mensagens da thread principal,
-			// travando o TrackPopupMenu do systray mesmo com a janela
-			// escondida (achado ao vivo em 2026-09-05, confirmado por
-			// isolamento: sem o client, o menu funciona normal).
-			var refreshQueued atomic.Bool
-			client := NewSessionClient(stack.SessionsWSURL(), sessionStore, func() {
-				// So atualiza a UI se a janela estiver aberta: com ela
-				// escondida (o estado normal, so a bandeja visivel), o
-				// SessionStore ja fica atualizado (ApplyMessage roda antes
-				// deste callback) e o proximo "Mostrar sessões" chama
-				// refresh() na abertura.
-				if !window.Visible() {
-					return
-				}
-				if !refreshQueued.CompareAndSwap(false, true) {
-					return // ja ha um refresh enfileirado, nao empilha outro
-				}
-				app.Synchronize(func() {
-					refreshQueued.Store(false)
-					sessionModel.refresh()
-				})
-			})
+			sessionStore := NewSessionStore()
+			// O cliente segue rodando só para a contagem de pendências no
+			// tooltip: a janela tem o WebSocket dela, dentro da página.
+			client := NewSessionClient(stack.SessionsWSURL(), sessionStore, func() {})
 			client.Start()
-			sessionModel.onRowCountChanged = func(n int) {
-				_ = window.SetHeightPixels(heightForRowCount(n))
-			}
 			sessions = &sessionsUI{
-				window: window, tableView: tv, store: sessionStore,
-				model: sessionModel, client: client, blinkPhase: blinkPhase,
-				theme: &activeTheme,
+				store:   sessionStore,
+				client:  client,
+				url:     stack.SessionsHTTPURL(),
+				spawner: &sessionsSpawner{exePath: exePath},
 			}
 		}
 	}
@@ -118,20 +86,24 @@ func main() {
 	// usuário de que o app estava vivo (achado da revisão do oracle,
 	// 2026-09-05).
 	//
-	// unlike onReady, onExit runs in the event loop to make sure it has time to
-	// finish before the process terminates -- systray.Register documenta isso.
-	systray.Register(func() {
-		onReady(stack, store, notify, *autostart, sessions, app)
+	// systray.Run no lugar de systray.Register + app.Run(): o Register
+	// existia porque o walk exigia o loop de mensagens dele na goroutine
+	// principal. Sem walk, o systray toca o próprio loop e o processo volta a
+	// ter um dono único de thread de UI.
+	log.Printf("chamando systray.Run() -- loop do tray, sem walk")
+	systray.Run(func() {
+		onReady(stack, store, notify, *autostart, sessions)
 	}, func() {
-		if sessions != nil && sessions.client != nil {
-			sessions.client.Stop()
+		if sessions != nil {
+			if sessions.client != nil {
+				sessions.client.Stop()
+			}
+			if sessions.spawner != nil {
+				sessions.spawner.stop()
+			}
 		}
 		onExit(stack)
-		app.Exit(0)
 	})
-
-	log.Printf("chamando app.Run() -- loop unico do processo (tray + janela)")
-	app.Run()
 }
 
 // initLogging redireciona o log do próprio tray para arquivo — com

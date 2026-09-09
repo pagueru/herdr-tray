@@ -95,8 +95,12 @@ func (s *SessionStore) mergePane(current Session, p PanePayload) Session {
 	return current
 }
 
-// Ack marca uma sessão como reconhecida (para de piscar) até a próxima
-// transição para "blocked".
+// Ack marca uma sessão como reconhecida pelo operador. Continua aqui mesmo
+// depois de a janela nativa sair: o campo Acked é o que impede uma sessão
+// ainda bloqueada de "voltar a piscar" a cada snapshot completo do relay, e a
+// lógica de reset em mergePane (nova transição para blocked) é coberta por
+// testes que nasceram de dois bugs reais -- ver
+// TestSessionStoreSnapshotPreservesAckAcrossFullResnapshot.
 func (s *SessionStore) Ack(paneID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -132,20 +136,4 @@ func (s *SessionStore) PendingCount() int {
 		}
 	}
 	return n
-}
-
-// HasUnackedBlocked conta só sessões "blocked" ainda não reconhecidas --
-// usado pelo ticker de blink para decidir se há algo de fato piscando
-// neste tick. Diferente de PendingCount: uma sessão blocked já Acked não
-// deve mais disparar Invalidate() a cada 500ms (repaint sem mudança visual
-// nenhuma, percebido como flicker).
-func (s *SessionStore) HasUnackedBlocked() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, sess := range s.panes {
-		if sess.Status == "blocked" && !sess.Acked {
-			return true
-		}
-	}
-	return false
 }

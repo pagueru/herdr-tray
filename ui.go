@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/getlantern/systray"
-	"github.com/tailscale/walk"
 )
 
 // Notifier emite avisos ao usuário (borda testável).
@@ -35,7 +34,7 @@ type opDone struct {
 // automático (flag -start-server do autostart) depois que o ícone já
 // existe — nunca antes de systray.Run(), que é o que deixava o ícone
 // sumido da bandeja por até 49s no boot.
-func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool, sessions *sessionsUI, app *walk.Application) {
+func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool, sessions *sessionsUI) {
 	systray.SetIcon(iconFile)
 	systray.SetTitle("herdr-remote")
 
@@ -45,14 +44,10 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 	mAutostart := systray.AddMenuItemCheckbox("Iniciar com o Windows", "", store.IsEnabled())
 	var mShowSessions *systray.MenuItem
 	var mAlwaysOnTop *systray.MenuItem
-	var mThemeSutil, mThemeNightOwl *systray.MenuItem
 	if sessions != nil {
 		systray.AddSeparator()
 		mShowSessions = systray.AddMenuItem("Mostrar sessões", "Abre a janela de sessões ativas")
 		mAlwaysOnTop = systray.AddMenuItemCheckbox("Sempre visível (topo)", "", true)
-		mTema := systray.AddMenuItem("Tema", "")
-		mThemeSutil = mTema.AddSubMenuItemCheckbox("Sutil", "", sessions.theme.Name == themeSutil.Name)
-		mThemeNightOwl = mTema.AddSubMenuItemCheckbox("Night Owl", "", sessions.theme.Name == themeNightOwl.Name)
 	}
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("Sair", "Encerra o app e derruba relay/túnel")
@@ -130,20 +125,19 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 				toggleAutostart(mAutostart, store)
 				brokenCache = store.IsBroken()
 			case <-safeClickedCh(mShowSessions):
-				app.Synchronize(func() {
-					setTopmost(sessions.window, mAlwaysOnTop.Checked())
-					sessions.model.refresh()
-					sessions.window.Show()
-				})
+				if err := sessions.spawner.Show(sessions.url, mAlwaysOnTop.Checked()); err != nil {
+					notify.Notify("herdr-tray", err.Error())
+				}
 				continue
 			case <-safeClickedCh(mAlwaysOnTop):
-				toggleAlwaysOnTop(mAlwaysOnTop, sessions.window, app)
-				continue
-			case <-safeClickedCh(mThemeSutil):
-				selectTheme(themeSutil, mThemeSutil, mThemeNightOwl, sessions, app)
-				continue
-			case <-safeClickedCh(mThemeNightOwl):
-				selectTheme(themeNightOwl, mThemeSutil, mThemeNightOwl, sessions, app)
+				// O topmost é decidido na abertura da janela: alternar aqui
+				// só muda o comportamento da PRÓXIMA abertura, porque o HWND
+				// pertence ao outro processo.
+				if mAlwaysOnTop.Checked() {
+					mAlwaysOnTop.Uncheck()
+				} else {
+					mAlwaysOnTop.Check()
+				}
 				continue
 			case <-ticker.C:
 				// só reaplica o estado abaixo (RefreshRelay + supervisão + tooltip)
@@ -159,27 +153,6 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 		}
 	}()
 
-	if sessions != nil {
-		go func() {
-			blinkTicker := time.NewTicker(500 * time.Millisecond)
-			defer blinkTicker.Stop()
-			for range blinkTicker.C {
-				// So faz trabalho quando ha alguma sessao bloqueada NAO
-				// reconhecida E a janela esta visivel -- uma sessao ja Acked
-				// nunca muda de cor (blinkColorForRow), entao continuar
-				// chamando Invalidate() so por ela existir é repaint sem
-				// efeito visual, percebido como flicker/"piscando" na janela
-				// inteira mesmo com o vermelho ja tendo parado.
-				if !sessions.store.HasUnackedBlocked() || !sessions.window.Visible() {
-					continue
-				}
-				app.Synchronize(func() {
-					*sessions.blinkPhase = !*sessions.blinkPhase
-					_ = sessions.tableView.Invalidate()
-				})
-			}
-		}()
-	}
 }
 
 // tooltipText é a ÚNICA função que decide o texto do tooltip do tray --
@@ -247,40 +220,4 @@ func safeClickedCh(item *systray.MenuItem) chan struct{} {
 		return nil
 	}
 	return item.ClickedCh
-}
-
-// toggleAlwaysOnTop segue o mesmo padrão de toggleAutostart: o clique NÃO
-// alterna o item sozinho (AddMenuItemCheckbox não faz isso no Windows),
-// então o estado desejado é calculado ANTES de aplicar, e só então o
-// checkbox é marcado/desmarcado para refletir o que foi de fato aplicado.
-func toggleAlwaysOnTop(item *systray.MenuItem, mw *walk.MainWindow, app *walk.Application) {
-	next := !item.Checked()
-	app.Synchronize(func() {
-		setTopmost(mw, next)
-	})
-	if next {
-		item.Check()
-	} else {
-		item.Uncheck()
-	}
-}
-
-// selectTheme troca o tema ativo, marca o checkbox certo (mutuamente
-// exclusivo, mesmo padrão de toggleAutostart/toggleAlwaysOnTop) e
-// persiste a escolha em theme.json.
-func selectTheme(th Theme, mSutil, mNightOwl *systray.MenuItem, sessions *sessionsUI, app *walk.Application) {
-	app.Synchronize(func() {
-		*sessions.theme = th
-		applyTheme(sessions.window, sessions.tableView, th)
-	})
-	if th.Name == themeSutil.Name {
-		mSutil.Check()
-		mNightOwl.Uncheck()
-	} else {
-		mNightOwl.Check()
-		mSutil.Uncheck()
-	}
-	if err := SaveThemeName(th.Name); err != nil {
-		log.Printf("salvar tema: %v", err)
-	}
 }
