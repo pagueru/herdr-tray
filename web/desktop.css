@@ -92,17 +92,11 @@ body {
   }
 }
 
-/* Botao de toggle injetado no header. */
-#dskBtn {
-  font-size: 0.65rem;
-  margin-left: 8px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
+/* O botao de toggle NAO tem estilo proprio de proposito: herda `.header
+   button` do upstream (sem borda, mesma altura e cor dos outros itens do
+   header), ficando identico nos dois modos. Quando tinha regra propria AQUI,
+   ela valia so no modo desktop -- esta folha e desligada pelo toggle -- e o
+   botao mudava de tamanho, fonte e borda ao alternar para mobile. */
 
 /* ---- Cabecalho de colunas ------------------------------------------------
 
@@ -130,7 +124,18 @@ body {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
+  /* SEM overflow: hidden aqui. A alca fica deliberadamente fora da caixa
+     (right: -7px, para invadir a gap e ter area de clique confortavel), e
+     recortar a celula a tornava invisivel E nao clicavel -- foi o que
+     impediu o redimensionamento de funcionar na primeira versao. O
+     truncamento do rotulo mora no .dsk-th-label. */
+  white-space: nowrap;
+}
+
+#dsk-head .dsk-th-label {
+  display: block;
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

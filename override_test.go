@@ -66,3 +66,73 @@ func TestOverrideScriptTemChromeCSSSeparado(t *testing.T) {
 		t.Error("chrome.css embutido não contém o estilo dos controles de janela")
 	}
 }
+
+func TestEstiloDeChromeNaoVaiNaFolhaDesligavel(t *testing.T) {
+	// desktop.css é DESLIGADO pelo toggle desktop/mobile. Qualquer estilo que
+	// precise valer nos dois modos (controles de janela, botão de toggle) tem
+	// de morar em chrome.css, senão o elemento muda de aparência ao alternar
+	// -- foi o que aconteceu com o #dskBtn, que ganhava borda e fonte menor no
+	// modo desktop e voltava ao estilo do upstream no mobile.
+	layout, err := webFS.ReadFile("web/desktop.css")
+	if err != nil {
+		t.Fatalf("ler desktop.css: %v", err)
+	}
+	for _, seletor := range []string{"#dskBtn {", "#dsk-winctl {"} {
+		if strings.Contains(string(layout), seletor) {
+			t.Errorf("%q não pode ser estilizado em desktop.css (folha desligável); use chrome.css", seletor)
+		}
+	}
+}
+
+func TestAlcaDeRedimensionarNaoPodeSerRecortada(t *testing.T) {
+	// A alça fica fora da caixa da célula (right negativo) para invadir a gap
+	// e ter área de clique confortável. Se a célula recortar o conteúdo, a
+	// alça fica invisível E não clicável -- foi o que impediu o
+	// redimensionamento de funcionar na primeira versão.
+	css, err := webFS.ReadFile("web/desktop.css")
+	if err != nil {
+		t.Fatalf("ler desktop.css: %v", err)
+	}
+	bloco := blocoCSS(string(css), "#dsk-head .dsk-th")
+	if bloco == "" {
+		t.Fatal("bloco de #dsk-head .dsk-th não encontrado")
+	}
+	if strings.Contains(bloco, "overflow: hidden") {
+		t.Error("#dsk-head .dsk-th não pode ter overflow: hidden -- recorta a alça; trunque em .dsk-th-label")
+	}
+}
+
+// blocoCSS devolve as DECLARAÇÕES da primeira regra com o seletor dado, sem
+// comentários -- senão um comentário que menciona a propriedade proibida
+// derruba o teste, o que aconteceu com o comentário que explica justamente por
+// que a propriedade não está ali.
+func blocoCSS(css, seletor string) string {
+	needle := seletor + " {"
+	i := strings.Index(css, needle)
+	if i < 0 {
+		return ""
+	}
+	rest := css[i+len(needle):]
+	j := strings.Index(rest, "}")
+	if j < 0 {
+		return ""
+	}
+	return semComentarios(rest[:j])
+}
+
+func semComentarios(s string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(s, "/*")
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:i])
+		fim := strings.Index(s[i:], "*/")
+		if fim < 0 {
+			return b.String() // comentário sem fecho: descarta o resto
+		}
+		s = s[i+fim+2:]
+	}
+}
