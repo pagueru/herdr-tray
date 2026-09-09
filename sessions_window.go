@@ -3,7 +3,6 @@ package main
 import (
 	"github.com/tailscale/walk"
 	. "github.com/tailscale/walk/declarative"
-	"github.com/tailscale/win"
 )
 
 const (
@@ -223,23 +222,6 @@ func applyTheme(mw *walk.MainWindow, tv *walk.TableView, th Theme) {
 	tv.Invalidate()
 }
 
-// setWindowPosFn é indireção para teste (ver TestSetTopmostNeverActivates):
-// SetWindowPos real exige HWND de janela viva, não testável sem GUI.
-var setWindowPosFn = win.SetWindowPos
-
-// setTopmost liga/desliga o always-on-top da janela. SWP_NOACTIVATE é
-// obrigatório: sem ela, SetWindowPos ativa a janela (rouba foreground) toda
-// vez que aplica topmost, o que quebra a precondição documentada do
-// TrackPopupMenu (a janela do systray precisa ser a foreground window) e
-// trava o menu de contexto do tray -- ver ERR-20260905-003.
 func setTopmost(mw *walk.MainWindow, topmost bool) {
 	setTopmostHWND(mw.Handle(), topmost)
-}
-
-func setTopmostHWND(hwnd win.HWND, topmost bool) {
-	pos := win.HWND_NOTOPMOST
-	if topmost {
-		pos = win.HWND_TOPMOST
-	}
-	setWindowPosFn(hwnd, pos, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE)
 }
