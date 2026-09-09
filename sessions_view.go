@@ -150,7 +150,7 @@ func runSessionsWindow(url string, topmost bool) {
 		DataPath:  sessionsDataPath(),
 		AutoFocus: true,
 		WindowOptions: webview2.WindowOptions{
-			Title:  "herdr — sessões",
+			Title:  sessionsWindowTitle,
 			Width:  sessionsWindowWidth,
 			Height: sessionsWindowHeight,
 			Center: true,
