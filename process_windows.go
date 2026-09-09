@@ -33,15 +33,6 @@ var newCmd = func(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// newGUICmd cria comando para um processo com JANELA PRÓPRIA -- hoje só o
-// modo --sessions do próprio exe. Diferente de newCmd de propósito:
-// HideWindow define wShowWindow = SW_HIDE no STARTUPINFO e CREATE_NO_WINDOW
-// existe para processo de console, e nenhum dos dois é o que se quer numa
-// janela que o usuário pediu para ver. Sobrescrevível em teste.
-var newGUICmd = func(name string, args ...string) *exec.Cmd {
-	return exec.Command(name, args...)
-}
-
 // osCommandRunner executa comandos reais do sistema operacional.
 type osCommandRunner struct{}
 

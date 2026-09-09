@@ -66,14 +66,14 @@ func TestSetTopmostHWNDNuncaAtiva(t *testing.T) {
 }
 
 func TestShowNaoDuplicaJanelaComProcessoVivo(t *testing.T) {
-	origNew := newGUICmd
-	defer func() { newGUICmd = origNew }()
+	origNew := newCmd
+	defer func() { newCmd = origNew }()
 
 	calls := 0
 	// `ping` mantém o processo vivo ~5s sem abrir janela e sem depender de
 	// stdin -- `timeout /t` falha em teste porque exige console de verdade
 	// ("input redirection is not supported").
-	newGUICmd = func(name string, args ...string) *exec.Cmd {
+	newCmd = func(name string, args ...string) *exec.Cmd {
 		calls++
 		return exec.Command("ping", "-n", "6", "127.0.0.1")
 	}
@@ -95,11 +95,11 @@ func TestShowNaoDuplicaJanelaComProcessoVivo(t *testing.T) {
 }
 
 func TestShowReabreDepoisDoProcessoMorrer(t *testing.T) {
-	origNew := newGUICmd
-	defer func() { newGUICmd = origNew }()
+	origNew := newCmd
+	defer func() { newCmd = origNew }()
 
 	calls := 0
-	newGUICmd = func(name string, args ...string) *exec.Cmd {
+	newCmd = func(name string, args ...string) *exec.Cmd {
 		calls++
 		// Sai imediatamente.
 		return exec.Command("cmd", "/c", "exit")
