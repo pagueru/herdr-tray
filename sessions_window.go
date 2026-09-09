@@ -103,20 +103,24 @@ func blinkColorForRow(r Session, phase bool) (walk.Color, bool) {
 // Devolve tv também: o ticker de blink em ui.go chama tv.Invalidate() para
 // repintar sem reconstruir as linhas (PublishRowsReset teria efeito
 // colateral de mexer na seleção a cada 500ms mesmo com ID()).
-func newSessionsWindow(model *sessionTableModel, blinkPhase *bool, onSelected func(paneID string)) (*walk.MainWindow, *walk.TableView, error) {
+func newSessionsWindow(model *sessionTableModel, blinkPhase *bool, theme *Theme, onSelected func(paneID string)) (*walk.MainWindow, *walk.TableView, error) {
 	var mw *walk.MainWindow
 	var tv *walk.TableView
 
+	bg := SolidColorBrush{Color: theme.WindowBg}
+
 	err := MainWindow{
-		AssignTo: &mw,
-		Title:    "Herdr - Sessões",
-		Size:     Size{Width: 480, Height: 320},
-		Layout:   VBox{},
-		Visible:  false,
+		AssignTo:   &mw,
+		Title:      "Herdr - Sessões",
+		Size:       Size{Width: 480, Height: 320},
+		Layout:     VBox{},
+		Visible:    false,
+		Background: bg,
 		Children: []Widget{
 			TableView{
-				AssignTo: &tv,
-				Model:    model,
+				AssignTo:   &tv,
+				Model:      model,
+				Background: bg,
 				Columns: []TableViewColumn{
 					{Title: "Pane", Width: 76},
 					{Title: "Agent", Width: 58},
@@ -128,8 +132,19 @@ func newSessionsWindow(model *sessionTableModel, blinkPhase *bool, onSelected fu
 					if row < 0 || row >= len(model.rows) {
 						return
 					}
-					if color, blink := blinkColorForRow(model.rows[row], *blinkPhase); blink {
+					th := *theme
+					s := model.rows[row]
+					if color, blink := blinkColorForRow(s, *blinkPhase); blink {
 						style.BackgroundColor = color
+					} else if row%2 == 1 {
+						style.BackgroundColor = th.RowAltBg
+					} else {
+						style.BackgroundColor = th.RowBg
+					}
+					if style.Col() == 2 {
+						style.TextColor = statusColor(th, s.Status)
+					} else {
+						style.TextColor = th.Text
 					}
 				},
 				OnCurrentIndexChanged: func() {
@@ -161,6 +176,18 @@ func newSessionsWindow(model *sessionTableModel, blinkPhase *bool, onSelected fu
 	})
 
 	return mw, tv, nil
+}
+
+// applyTheme troca a cor de fundo da janela/tabela em runtime e força
+// repintura -- chamado ao trocar de tema pelo menu "Tema".
+func applyTheme(mw *walk.MainWindow, tv *walk.TableView, th Theme) {
+	brush, err := walk.NewSolidColorBrush(th.WindowBg)
+	if err != nil {
+		return
+	}
+	mw.SetBackground(brush)
+	tv.SetBackground(brush)
+	tv.Invalidate()
 }
 
 // setWindowPosFn é indireção para teste (ver TestSetTopmostNeverActivates):

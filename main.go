@@ -28,6 +28,7 @@ type sessionsUI struct {
 	model      *sessionTableModel
 	client     *SessionClient
 	blinkPhase *bool
+	theme      *Theme
 }
 
 func main() {
@@ -65,7 +66,8 @@ func main() {
 		sessionStore := NewSessionStore()
 		sessionModel := newSessionTableModel(sessionStore)
 		blinkPhase := new(bool)
-		window, tv, werr := newSessionsWindow(sessionModel, blinkPhase, func(paneID string) {
+		activeTheme := themeByName(LoadThemeName())
+		window, tv, werr := newSessionsWindow(sessionModel, blinkPhase, &activeTheme, func(paneID string) {
 			sessionStore.Ack(paneID)
 			app.Synchronize(sessionModel.refresh)
 		})
@@ -101,6 +103,7 @@ func main() {
 			sessions = &sessionsUI{
 				window: window, tableView: tv, store: sessionStore,
 				model: sessionModel, client: client, blinkPhase: blinkPhase,
+				theme: &activeTheme,
 			}
 		}
 	}
