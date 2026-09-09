@@ -7,10 +7,21 @@ App de bandeja do Windows (Go) que inicia e para o relay + túnel do `herdr-remo
 1. Rode `herdr-tray.exe`. O ícone aparece na bandeja.
 2. Menu: "Iniciar relay + túnel" sobe o relay (`uv run herdr_relay.py`) e, se configurado, o túnel cloudflared; "Parar relay + túnel" derruba os dois na ordem inversa.
 3. "Iniciar com o Windows": registra o app no autostart (`HKCU\...\Run`) e remove a entrada legada `herdr-remote-relay`, se existir.
+4. "Mostrar sessões": abre a janela de sessões, um WebView2 sobre a web UI que o próprio relay serve, num PROCESSO SEPARADO (o mesmo exe com `--sessions`). "Sempre visível (topo)" vale para a próxima abertura, porque o HWND pertence ao outro processo.
 
 ## Flags
 
 - `-start-server`: inicia relay+túnel junto com o app (usado pelo autostart).
+- `--sessions --url <URL> [--topmost]`: modo janela de sessões. Interno — o tray se chama assim; não é para uso manual, exceto para depurar (ver abaixo).
+
+## Janela de sessões
+
+Não é UI nativa: é a web UI que o relay do `herdr-remote` já serve, carregada num WebView2 e adaptada por um override próprio (`web/desktop.css` + `web/desktop.js`, embutidos no binário via `go:embed`). O override redefine `agentCard` da página para render em linha de tabela (Pane/Agent/Status/HH:MM/Título) e injeta uma folha de estilo; nada no repositório do `herdr-remote` é tocado, então `git pull` do upstream nunca conflita. Se o override estourar (upstream mudou um campo ou uma função), ele cai no card original em vez de esvaziar a lista.
+
+- `Ctrl+Shift+D` ou o botão no header alterna entre o layout de desktop e o original. A escolha fica no `localStorage` da página (`herdr_dsk_mode`).
+- `HERDR_TRAY_DEBUG=1` abre a janela com o devtools do WebView2 — o caminho para inspecionar o override sem Chrome externo.
+- Mexer no CSS/JS exige rebuild: os arquivos são embutidos no exe, não lidos do disco.
+- Perfil do WebView2 em `%LOCALAPPDATA%\herdr-tray\webview` (é o que faz o `localStorage` sobreviver entre aberturas).
 
 ## Configuração
 
@@ -24,7 +35,20 @@ Lê `~/.config/herdr-remote/config.env` e `secrets.env`: `HERDR_RELAY_HOST`, `HE
 
 Matar o processo do tray via Task Manager (`taskkill /F`) não dispara a limpeza — relay e túnel ficam órfãos rodando. Use "Parar relay + túnel" no menu antes. Mesmo trade-off aceito em `opencode-tray`.
 
+Ao testar um build local, encerre a instância de teste por PID (`taskkill /PID <pid>`), NUNCA por nome de imagem (`/IM herdr-tray.exe`): o `/IM` mata também a instância de produção do autostart. Confira antes com `Get-Process -Name herdr-tray`.
+
+Clicar em "Mostrar sessões" com a janela já aberta não a traz para frente — só evita abrir uma segunda. Trazer para frente exigiria `SetForegroundWindow` de outro processo, sujeito às regras de foreground do Windows.
+
 ## Build
+
+### Regenerar o manifest (só ao mudar `winres/winres.json` ou o ícone)
+
+```bash
+go install github.com/tc-hib/go-winres@latest
+"$(go env GOPATH)/bin/go-winres.exe" make --out resource.syso --no-suffix --arch amd64
+```
+
+`resource.syso` é versionado — regenerar só quando `winres/` mudar.
 
 ```bash
 go build -ldflags="-H=windowsgui" -o herdr-tray.exe .

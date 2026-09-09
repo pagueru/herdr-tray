@@ -34,7 +34,7 @@ type opDone struct {
 // automático (flag -start-server do autostart) depois que o ícone já
 // existe — nunca antes de systray.Run(), que é o que deixava o ícone
 // sumido da bandeja por até 49s no boot.
-func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool) {
+func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool, sessions *sessionsUI) {
 	systray.SetIcon(iconFile)
 	systray.SetTitle("herdr-remote")
 
@@ -42,6 +42,13 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 	mStop := systray.AddMenuItem("Parar relay + túnel", "Derruba o relay e o túnel")
 	systray.AddSeparator()
 	mAutostart := systray.AddMenuItemCheckbox("Iniciar com o Windows", "", store.IsEnabled())
+	var mShowSessions *systray.MenuItem
+	var mAlwaysOnTop *systray.MenuItem
+	if sessions != nil {
+		systray.AddSeparator()
+		mShowSessions = systray.AddMenuItem("Mostrar sessões", "Abre a janela de sessões ativas")
+		mAlwaysOnTop = systray.AddMenuItemCheckbox("Sempre visível (topo)", "", true)
+	}
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("Sair", "Encerra o app e derruba relay/túnel")
 
@@ -70,12 +77,19 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 		}()
 	}
 
+	pendingCount := func() int {
+		if sessions == nil {
+			return 0
+		}
+		return sessions.store.PendingCount()
+	}
+
 	if stack == nil {
 		mStart.Disable()
 		mStop.Disable()
 		systray.SetTooltip("herdr-remote: configuração inválida (ver tray.log)")
 	} else {
-		refreshUI(stack, mStart, mStop, brokenCache)
+		refreshUI(stack, mStart, mStop, brokenCache, pendingCount())
 		if autoStart && !stack.IsRunning() {
 			startAsync("iniciando", stack.Start)
 		}
@@ -110,6 +124,21 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 			case <-mAutostart.ClickedCh:
 				toggleAutostart(mAutostart, store)
 				brokenCache = store.IsBroken()
+			case <-safeClickedCh(mShowSessions):
+				if err := sessions.spawner.Show(sessions.url, mAlwaysOnTop.Checked()); err != nil {
+					notify.Notify("herdr-tray", err.Error())
+				}
+				continue
+			case <-safeClickedCh(mAlwaysOnTop):
+				// O topmost é decidido na abertura da janela: alternar aqui
+				// só muda o comportamento da PRÓXIMA abertura, porque o HWND
+				// pertence ao outro processo.
+				if mAlwaysOnTop.Checked() {
+					mAlwaysOnTop.Uncheck()
+				} else {
+					mAlwaysOnTop.Check()
+				}
+				continue
 			case <-ticker.C:
 				// só reaplica o estado abaixo (RefreshRelay + supervisão + tooltip)
 			case <-mQuit.ClickedCh:
@@ -119,21 +148,34 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 			if stack != nil && !busy {
 				stack.RefreshRelay()
 				stack.ReapOrphanedTunnel()
-				refreshUI(stack, mStart, mStop, brokenCache)
+				refreshUI(stack, mStart, mStop, brokenCache, pendingCount())
 			}
 		}
 	}()
+
+}
+
+// tooltipText é a ÚNICA função que decide o texto do tooltip do tray --
+// tanto refreshUI (chamado no loop de eventos principal) quanto o ticker de
+// blink (que só reporta a contagem de pendências, nunca "iniciando…"/status
+// de autostart) usam esta função, para nunca haver dois escritores
+// competindo em textos diferentes no mesmo tooltip.
+func tooltipText(statusText string, broken bool, pending int) string {
+	tooltip := "herdr-remote: " + statusText
+	if broken {
+		tooltip += " · autostart quebrado (caminho não encontrado)"
+	}
+	if pending > 0 {
+		tooltip += fmt.Sprintf(" · %d pendência(s)", pending)
+	}
+	return tooltip
 }
 
 // refreshUI atualiza tooltip e habilita/desabilita Start/Stop conforme o
 // estado do Stack, e sinaliza autostart quebrado via `broken` (calculado
 // fora, não a cada chamada — ver comentário de brokenCache em onReady).
-func refreshUI(stack *Stack, mStart, mStop *systray.MenuItem, broken bool) {
-	tooltip := "herdr-remote: " + stack.StatusText()
-	if broken {
-		tooltip += " · autostart quebrado (caminho não encontrado)"
-	}
-	systray.SetTooltip(tooltip)
+func refreshUI(stack *Stack, mStart, mStop *systray.MenuItem, broken bool, pending int) {
+	systray.SetTooltip(tooltipText(stack.StatusText(), broken, pending))
 	if stack.IsRunning() {
 		mStart.Disable()
 		mStop.Enable()
@@ -167,4 +209,15 @@ func onExit(stack *Stack) {
 	if stack != nil {
 		_ = stack.Stop()
 	}
+}
+
+// safeClickedCh devolve o canal de clique do item, ou nil se o item for nil
+// (stack==nil ou a janela de sessões não pôde ser criada desabilita a
+// janela de sessões) -- um select num canal nil nunca dispara, então o case
+// correspondente fica inerte sem checar nil toda vez.
+func safeClickedCh(item *systray.MenuItem) chan struct{} {
+	if item == nil {
+		return nil
+	}
+	return item.ClickedCh
 }
