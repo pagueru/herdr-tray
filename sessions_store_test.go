@@ -171,6 +171,26 @@ func TestSessionStorePartialUpdateDoesNotClearOtherFields(t *testing.T) {
 	}
 }
 
+// TestSessionStorePreservesAgentAcrossPartialUpdate cobre o campo Agent
+// (harness: claude/opencode), decodificado do protocolo mas hoje
+// descartado no merge -- mesmo padrao de Title/Label, um update parcial
+// sem Agent nao pode apagar o que ja tinhamos.
+func TestSessionStorePreservesAgentAcrossPartialUpdate(t *testing.T) {
+	s := NewSessionStore()
+	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p1", Agent: "claude", Status: "working"},
+	}})
+
+	s.ApplyMessage(RelayMessage{Type: "agent_update", Agent: &PanePayload{
+		PaneID: "w1:p1", Status: "blocked",
+	}})
+
+	got := s.Snapshot()[0]
+	if got.Agent != "claude" {
+		t.Fatalf("Agent = %q, esperado preservado de 'claude'", got.Agent)
+	}
+}
+
 func TestSessionSinceDuration(t *testing.T) {
 	sess := Session{LastActiveAt: time.Now().Add(-90 * time.Second)}
 	d := sess.Since()

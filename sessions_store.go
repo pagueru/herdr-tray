@@ -11,6 +11,7 @@ import (
 // blink da linha bloqueada até o operador selecionar).
 type Session struct {
 	PaneID       string
+	Agent        string
 	Status       string
 	Title        string
 	Label        string
@@ -68,6 +69,9 @@ func (s *SessionStore) mergePane(current Session, p PanePayload) Session {
 	current.PaneID = p.PaneID
 	if p.Status != "" {
 		current.Status = p.Status
+	}
+	if p.Agent != "" {
+		current.Agent = p.Agent
 	}
 	if p.Title != "" {
 		current.Title = p.Title
