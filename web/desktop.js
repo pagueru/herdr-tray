@@ -145,58 +145,22 @@
 
     const layoutStyle = style('dsk-override', window.__DSK_CSS);
 
-    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => (
-      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]
-    ));
+    const COLS = window.__DSK_COLS;
+    const { esc, since } = COLS.helpers;
 
-    // last_active_at vem em segundos ou milissegundos dependendo da versao do
-    // relay; o corte em 1e12 cobre os dois sem precisar saber qual.
-    const millis = (ts) => (ts > 1e12 ? ts : ts * 1000);
-
-    const hhmm = (ts) => {
-      if (!ts) return '';
-      const d = new Date(millis(ts));
-      return isNaN(d) ? '' : d.toTimeString().slice(0, 5);
-    };
-
-    // Quanto tempo a sessao esta NESTE status: `last_active_at` e o momento
-    // da ultima mudanca de status (nao de atividade qualquer), entao a
-    // diferenca ate agora e exatamente isso.
-    //
-    // Formato compacto e de largura estavel, porque a coluna e estreita e o
-    // valor muda a cada segundo: <1min vira "agora", depois "12m", "3h05",
-    // "2d". Nada de "ha 3 minutos e 12 segundos".
-    const since = (ts) => {
-      if (!ts) return '';
-      const secs = Math.floor((Date.now() - millis(ts)) / 1000);
-      if (!isFinite(secs) || secs < 0) return '';
-      if (secs < 60) return 'agora';
-      const mins = Math.floor(secs / 60);
-      if (mins < 60) return `${mins}m`;
-      const hours = Math.floor(mins / 60);
-      if (hours < 24) return `${hours}h${String(mins % 60).padStart(2, '0')}`;
-      return `${Math.floor(hours / 24)}d`;
-    };
-
+    // Uma linha = as celulas das colunas ativas, na ordem do modelo. O
+    // template do grid sai da MESMA lista (applyTemplate), entao header e
+    // linha nunca saem de sincronia.
     const DESKTOP = (a) => {
       const bucket = bucketOf(a);
-      const pane = `${a.workspace_label || a.workspace_id || ''}:${a.pane_id || ''}`
-        .replace(/^:/, '');
-      const title = a.title || a.label || a.project || a.pane_id || '';
+      const ctx = { color: TRIAGE_COLOR[bucket] };
+      const cells = COLS.active().map((d) => d.cell(a, ctx)).join('');
+      const title = COLS.helpers.titleOf(a);
       return `<div class="agent dsk${a.focused ? ' focused' : ''}" role="button" tabindex="0"
         aria-label="${esc(title)}, ${esc(a.status || '')}"
         data-pane-id="${esc(a.pane_id)}" data-agent-name="${esc(title)}" data-bucket="${bucket}"
         onclick="openTerminal('${esc(a.pane_id)}')"
-        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTerminal('${esc(a.pane_id)}')}">
-        <span class="dot${a.status === 'working' ? ' pulse' : ''}" style="background:${TRIAGE_COLOR[bucket]}" aria-hidden="true"></span>
-        <span class="c">${esc(pane)}</span>
-        <span class="c">${esc(a.agent || '')}</span>
-        <span class="c c-status" style="color:${TRIAGE_COLOR[bucket]}">${esc(a.status || '')}</span>
-        <span class="c">${hhmm(a.last_active_at)}</span>
-        <span class="c c-since" data-since="${a.last_active_at || ''}">${since(a.last_active_at)}</span>
-        <span class="c c-title">${esc(title)}</span>
-        <span class="c" style="text-align:right" aria-hidden="true">&rsaquo;</span>
-      </div>`;
+        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTerminal('${esc(a.pane_id)}')}">${cells}</div>`;
     };
 
     // Se o upstream mudar um campo ou uma funcao, cai no card original em vez
@@ -210,11 +174,152 @@
       }
     };
 
+    // Arraste da alca: ajusta a largura ao vivo escrevendo a custom property,
+    // e persiste so no mouseup. Escrever no localStorage a cada mousemove
+    // seria dezenas de writes por arraste, e re-renderizar a lista a cada
+    // pixel derrubaria a selecao -- por isso durante o arraste so o template
+    // muda, e o render vem uma vez no fim.
+    const bindGrips = (head) => {
+      head.querySelectorAll('[data-grip]').forEach((grip) => {
+        grip.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation(); // nao deixa o drag da janela pegar o evento
+          const key = grip.dataset.grip;
+          const cell = grip.closest('.dsk-th');
+          const startX = ev.clientX;
+          const startW = cell.getBoundingClientRect().width;
+
+          const onMove = (e) => {
+            const w = Math.max(24, startW + (e.clientX - startX));
+            COLS.setWidth(key, w);
+            applyTemplate();
+            // Só o header precisa refletir na hora: as linhas seguem o mesmo
+            // grid pela custom property.
+            const label = cell.querySelector('.dsk-th-label');
+            if (label) label.title = `${Math.round(w)}px`;
+          };
+          const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            document.body.classList.remove('dsk-resizing');
+            rebuild();
+          };
+          document.body.classList.add('dsk-resizing');
+          document.addEventListener('mousemove', onMove);
+          document.addEventListener('mouseup', onUp);
+        });
+
+        // Duplo clique na alca devolve a largura default da coluna.
+        grip.addEventListener('dblclick', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const key = grip.dataset.grip;
+          const def = COLS.DEFS.find((d) => d.key === key);
+          if (def && def.width !== null) {
+            COLS.setWidth(key, def.width);
+            rebuild();
+          }
+        });
+      });
+    };
+
+    // Menu de colunas: liga/desliga as nao estruturais e reseta larguras.
+    // Clique direito no cabecalho, que e onde se procura por isso.
+    const bindHeadMenu = () => {
+      const head = document.getElementById('dsk-head');
+      if (!head || head.dataset.menuBound) return;
+      head.dataset.menuBound = '1';
+      head.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        showColMenu(ev.clientX, ev.clientY);
+      });
+    };
+
+    const closeColMenu = () => {
+      const old = document.getElementById('dsk-colmenu');
+      if (old) old.remove();
+    };
+
+    const showColMenu = (x, y) => {
+      closeColMenu();
+      const menu = document.createElement('div');
+      menu.id = 'dsk-colmenu';
+      menu.style.left = `${x}px`;
+      menu.style.top = `${y}px`;
+      const rows = COLS.ordered()
+        .filter((d) => !d.fixed)
+        .map((d) => {
+          const on = COLS.isVisible(d);
+          return `<button type="button" data-toggle="${d.key}" role="menuitemcheckbox" aria-checked="${on}">` +
+            `<span class="dsk-check">${on ? '✓' : ''}</span>${esc(d.label || d.key)}</button>`;
+        }).join('');
+      menu.innerHTML = rows +
+        '<div class="dsk-colmenu-sep"></div>' +
+        '<button type="button" data-reset="1">Restaurar padrão</button>';
+      document.body.appendChild(menu);
+
+      menu.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('button');
+        if (!btn) return;
+        if (btn.dataset.reset) {
+          COLS.reset();
+        } else if (btn.dataset.toggle) {
+          const key = btn.dataset.toggle;
+          const def = COLS.DEFS.find((d) => d.key === key);
+          COLS.setVisible(key, !COLS.isVisible(def));
+        }
+        closeColMenu();
+        rebuild();
+      });
+
+      // Fecha no primeiro clique fora. `once` evita acumular listener a cada
+      // abertura do menu.
+      setTimeout(() => {
+        document.addEventListener('mousedown', (e) => {
+          if (!e.target.closest('#dsk-colmenu')) closeColMenu();
+        }, { once: true });
+      }, 0);
+    };
+
+    // O template vive numa custom property: header e linhas leem a mesma, e
+    // trocar largura de coluna passa a ser uma escrita, sem re-render.
+    const applyTemplate = () => {
+      document.documentElement.style.setProperty('--dsk-cols', COLS.template());
+    };
+
+    // O cabecalho fica FORA de #agents: o upstream reescreve o innerHTML de
+    // #agents a cada render, e um header dentro dele seria apagado.
+    const buildHead = () => {
+      const list = document.getElementById('agents');
+      if (!list || !list.parentNode) return null;
+      let head = document.getElementById('dsk-head');
+      if (!head) {
+        head = document.createElement('div');
+        head.id = 'dsk-head';
+        list.parentNode.insertBefore(head, list);
+      }
+      head.innerHTML = COLS.active().map((d) => (
+        `<div class="dsk-th" data-col="${d.key}">` +
+        `<span class="dsk-th-label">${esc(d.label)}</span>` +
+        (d.width === null ? '' : `<span class="dsk-grip" data-grip="${d.key}" title="Arraste para redimensionar"></span>`) +
+        '</div>'
+      )).join('');
+      bindGrips(head);
+      bindHeadMenu();
+      return head;
+    };
+
     let on = true;
     const apply = (v) => {
       on = v;
       window.agentCard = on ? SAFE : ORIGINAL;
       layoutStyle.disabled = !on;
+      applyTemplate();
+      const head = on ? buildHead() : document.getElementById('dsk-head');
+      // No modo mobile o header nao faz sentido: as linhas voltam a ser
+      // cards. Esconder em vez de remover mantem a alternancia barata.
+      if (head) head.hidden = !on;
       try {
         localStorage.setItem(KEY, on ? '1' : '0');
       } catch (e) {
@@ -228,9 +333,20 @@
       render();
     };
 
+    // rebuild() e o ponto unico de "o modelo de colunas mudou": remonta
+    // template, header e linhas. Chamado pelo arraste, pelo menu de colunas e
+    // pelo reset.
+    const rebuild = () => {
+      applyTemplate();
+      if (on) buildHead();
+      render();
+    };
+
     window.__dsk = {
       apply,
       toggle: () => apply(!on),
+      rebuild,
+      cols: COLS,
       get mode() { return on ? 'desktop' : 'mobile'; },
     };
 

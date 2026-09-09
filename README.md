@@ -18,6 +18,19 @@ App de bandeja do Windows (Go) que inicia e para o relay + túnel do `herdr-remo
 
 Não é UI nativa: é a web UI que o relay do `herdr-remote` já serve, carregada num WebView2 e adaptada por um override próprio (`web/desktop.css` + `web/desktop.js`, embutidos no binário via `go:embed`). O override redefine `agentCard` da página para render em linha de tabela (Pane/Agent/Status/HH:MM/Título) e injeta uma folha de estilo; nada no repositório do `herdr-remote` é tocado, então `git pull` do upstream nunca conflita. Se o override estourar (upstream mudou um campo ou uma função), ele cai no card original em vez de esvaziar a lista.
 
+### Colunas
+
+As colunas são DADOS, não markup: `web/columns.js` tem um descritor por coluna (`{key, label, width, visible, cell}`), e dele saem tanto as células quanto o `grid-template-columns` (via a custom property `--dsk-cols`, que o cabeçalho e as linhas compartilham — é o que garante alinhamento sem repetir número em dois lugares).
+
+- **Redimensionar:** arraste a alça na borda direita de cada coluna do cabeçalho. Duplo clique na alça devolve a largura padrão. A largura persiste em `localStorage` (`herdr_dsk_cols`).
+- **Ocultar/mostrar e restaurar padrão:** clique direito no cabeçalho.
+- **Colunas disponíveis e desligadas por default:** Projeto, cwd (mostra o basename, com o caminho completo no tooltip), Host e Tab. Os campos já vinham do relay e não eram usados.
+- **Adicionar uma coluna nova:** um item no array `DEFS` de `web/columns.js`, com `visible: false`. Nada mais precisa mudar.
+- `dot` e chevron são `fixed: true`: não aparecem no menu, porque são afordância da linha e não informação.
+- Durante o arraste, só a custom property é reescrita; `render()` é chamado uma vez no `mouseup`. Reescrever a lista a cada pixel derrubaria a seleção.
+- Larguras default calibradas pelo conteúdo real em mono 12px (`~:w6:p4` cabe em 52, `working` em 52, `16:57` em 38): as folgas anteriores custavam ~100px que pertencem ao título.
+- O modelo é testado por `web/columns.test.mjs` (node), e o `go test` roda essa suíte via `TestColumnsJS` — não deixe o arquivo de teste Go com nome terminando em `_js_test.go`: `js` é um GOOS válido e o Go ignora o arquivo silenciosamente no Windows.
+
 - As colunas são Pane, harness, status, HORA da última mudança de status e QUANTO TEMPO nesse status (`agora`, `12m`, `3h05`, `2d`), derivado de `last_active_at`. A duração é atualizada por um ticker de 15s que reescreve só o texto das células, nunca chamando `render()` — re-renderizar a lista jogaria fora a seleção e o estado aberto/fechado da seção Recent.
 - `Ctrl+Shift+D` ou o botão no header alterna entre o layout de desktop e o original. A escolha fica no `localStorage` da página (`herdr_dsk_mode`).
 

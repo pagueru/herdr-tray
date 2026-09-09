@@ -36,3 +36,33 @@ func TestOverrideScriptContemOJSDoOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestOverrideScriptEmbuteColumnsAntesDoDesktop(t *testing.T) {
+	js := overrideScript()
+	// columns.js define window.__DSK_COLS, que o desktop.js consome na
+	// instalação do layout: fora de ordem, o layout instala sem modelo de
+	// coluna e a lista sai vazia.
+	iCols := strings.Index(js, "window.__DSK_COLS")
+	iUse := strings.Index(js, "const COLS = window.__DSK_COLS")
+	if iCols < 0 {
+		t.Fatal("columns.js não foi embutido (window.__DSK_COLS ausente)")
+	}
+	if iUse < 0 {
+		t.Fatal("desktop.js não foi embutido (consumo de __DSK_COLS ausente)")
+	}
+	if iCols > iUse {
+		t.Errorf("columns.js precisa vir ANTES do desktop.js (definição em %d, uso em %d)", iCols, iUse)
+	}
+}
+
+func TestOverrideScriptTemChromeCSSSeparado(t *testing.T) {
+	js := overrideScript()
+	// Folha separada é o que mantém os controles de janela vivos quando o
+	// toggle desliga o layout.
+	if !strings.Contains(js, "window.__DSK_CHROME_CSS") {
+		t.Error("chrome.css deveria ir em variável própria")
+	}
+	if !strings.Contains(js, "#dsk-winctl") {
+		t.Error("chrome.css embutido não contém o estilo dos controles de janela")
+	}
+}

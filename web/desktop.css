@@ -27,7 +27,9 @@ body {
    horario, titulo, chevron. */
 #agents .agent.dsk {
   display: grid !important;
-  grid-template-columns: 14px 84px 76px 92px 60px 62px 1fr 18px;
+  /* Vem do modelo de colunas (web/columns.js), nao daqui: largura, rotulo
+     e render moram no mesmo descritor. */
+  grid-template-columns: var(--dsk-cols, 14px 56px 50px 58px 42px 46px minmax(0, 1fr) 18px);
   align-items: center;
   gap: 10px;
   margin: 0 !important;
@@ -100,4 +102,111 @@ body {
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+}
+
+/* ---- Cabecalho de colunas ------------------------------------------------
+
+   Fora de #agents de proposito: o upstream reescreve o innerHTML de #agents a
+   cada render, e um header dentro dele seria apagado. Compartilha o mesmo
+   --dsk-cols das linhas, entao alinha por construcao. */
+#dsk-head {
+  display: grid;
+  grid-template-columns: var(--dsk-cols, 14px 56px 50px 58px 42px 46px minmax(0, 1fr) 18px);
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--bg);
+  user-select: none;
+}
+
+#dsk-head .dsk-th {
+  position: relative;
+  font-size: 10px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* A alca invade a gap entre colunas: e a unica forma de ter area de clique
+   confortavel sem roubar largura da celula. */
+#dsk-head .dsk-grip {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  right: -7px;
+  width: 11px;
+  cursor: col-resize;
+}
+
+#dsk-head .dsk-grip::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 5px;
+  width: 1px;
+  background: var(--border);
+  transition: background 120ms ease;
+}
+
+#dsk-head .dsk-grip:hover::after {
+  background: var(--text);
+}
+
+/* Durante o arraste o cursor manda em toda a janela, senao ele pisca de
+   col-resize para default a cada pixel que sai da alca. */
+body.dsk-resizing,
+body.dsk-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+/* ---- Menu de colunas (clique direito no cabecalho) ---------------------- */
+#dsk-colmenu {
+  position: fixed;
+  z-index: 200;
+  min-width: 168px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface, var(--bg));
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+}
+
+#dsk-colmenu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#dsk-colmenu button:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+#dsk-colmenu .dsk-check {
+  width: 12px;
+  color: var(--green, var(--text));
+}
+
+#dsk-colmenu .dsk-colmenu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
 }
