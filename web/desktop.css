@@ -1,0 +1,87 @@
+/* Modo desktop da web UI do herdr-remote. Aplicado por override, sem tocar
+   nenhum arquivo do upstream: todo seletor e prefixado por .dsk (a classe que
+   o agentCard redefinido emite) ou desliga um limite do layout mobile. As
+   variaveis de cor sao as da propria pagina, entao o tema dela continua
+   valendo nos dois modos. */
+
+/* O layout mobile centraliza a lista num container estreito. A largura real
+   da janela e o unico ganho que nao vem do override de JS. */
+#agentListView, #agents {
+  max-width: none !important;
+  width: 100% !important;
+}
+#agents {
+  display: block !important;
+  padding: 0 12px !important;
+}
+
+/* Uma sessao por linha, colunas alinhadas: dot, pane, harness, status,
+   horario, titulo, chevron. */
+#agents .agent.dsk {
+  display: grid !important;
+  grid-template-columns: 14px 84px 76px 92px 60px 1fr 18px;
+  align-items: center;
+  gap: 10px;
+  margin: 0 !important;
+  padding: 6px 10px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--border) !important;
+  border-radius: 0 !important;
+  min-height: 0 !important;
+}
+
+#agents .agent.dsk:nth-of-type(even) {
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+#agents .agent.dsk:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+#agents .agent.dsk .c {
+  font-size: 12px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+#agents .agent.dsk .c-title {
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text);
+  text-overflow: ellipsis;
+}
+
+#agents .agent.dsk .c-status {
+  font-weight: 600;
+}
+
+/* Sessao bloqueada pulsa ate ser aberta. Substitui o ticker de blink em Go
+   (500ms + Invalidate na TableView): aqui o proprio bucket `needs` sai da
+   selecao quando o upstream atualiza last_seen_at, e a animacao para sozinha. */
+@keyframes dsk-blink {
+  0%, 100% { background: color-mix(in srgb, var(--red) 22%, transparent); }
+  50%      { background: transparent; }
+}
+#agents .agent.dsk[data-bucket="needs"] {
+  animation: dsk-blink 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  #agents .agent.dsk[data-bucket="needs"] {
+    animation: none;
+    background: color-mix(in srgb, var(--red) 18%, transparent);
+  }
+}
+
+/* Botao de toggle injetado no header. */
+#dskBtn {
+  font-size: 0.65rem;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
