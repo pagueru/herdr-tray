@@ -4,26 +4,39 @@ import (
 	"embed"
 	"encoding/json"
 	"log"
+	"strings"
 )
 
-//go:embed web/desktop.css web/chrome.css web/desktop.js
+//go:embed web/desktop.css web/chrome.css web/columns.js web/desktop.js
 var webFS embed.FS
 
 // overrideScript monta o único script injetado no WebView2 via Init().
 //
-// Duas folhas, em duas variáveis, porque têm ciclos de vida diferentes: o
+// As folhas vão em variáveis separadas porque têm ciclos de vida diferentes: o
 // toggle desktop/mobile desliga o <style> do LAYOUT, e os controles de janela
 // não podem ir junto -- sem barra de título nativa, isso deixaria a janela sem
 // botão de fechar.
+//
+// A ordem dos scripts importa: columns.js define window.__DSK_COLS, que o
+// desktop.js consome na instalação do layout.
 func overrideScript() string {
 	js, err := webFS.ReadFile("web/desktop.js")
 	if err != nil {
 		log.Printf("ler desktop.js embutido: %v", err)
 		return ""
 	}
-	return cssVar("__DSK_CSS", "web/desktop.css") +
-		cssVar("__DSK_CHROME_CSS", "web/chrome.css") +
-		string(js)
+	cols, err := webFS.ReadFile("web/columns.js")
+	if err != nil {
+		log.Printf("ler columns.js embutido: %v", err)
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(cssVar("__DSK_CSS", "web/desktop.css"))
+	b.WriteString(cssVar("__DSK_CHROME_CSS", "web/chrome.css"))
+	b.Write(cols)
+	b.WriteString("\n")
+	b.Write(js)
+	return b.String()
 }
 
 // cssVar embute uma folha como literal JSON atribuído a window.<name>.
