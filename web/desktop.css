@@ -27,7 +27,7 @@ body {
    horario, titulo, chevron. */
 #agents .agent.dsk {
   display: grid !important;
-  grid-template-columns: 14px 84px 76px 92px 60px 1fr 18px;
+  grid-template-columns: 14px 84px 76px 92px 60px 62px 1fr 18px;
   align-items: center;
   gap: 10px;
   margin: 0 !important;
@@ -63,6 +63,14 @@ body {
 
 #agents .agent.dsk .c-status {
   font-weight: 600;
+}
+
+/* Duracao no status. Mais apagada que a hora: e informacao derivada, e o
+   olho procura o titulo, nao ela. `tabular-nums` evita a linha "pular" de
+   largura a cada tique do relogio. */
+#agents .agent.dsk .c-since {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
 }
 
 /* Sessao bloqueada pulsa ate ser aberta. Substitui o ticker de blink em Go

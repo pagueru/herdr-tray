@@ -151,10 +151,31 @@
 
     // last_active_at vem em segundos ou milissegundos dependendo da versao do
     // relay; o corte em 1e12 cobre os dois sem precisar saber qual.
+    const millis = (ts) => (ts > 1e12 ? ts : ts * 1000);
+
     const hhmm = (ts) => {
       if (!ts) return '';
-      const d = new Date(ts > 1e12 ? ts : ts * 1000);
+      const d = new Date(millis(ts));
       return isNaN(d) ? '' : d.toTimeString().slice(0, 5);
+    };
+
+    // Quanto tempo a sessao esta NESTE status: `last_active_at` e o momento
+    // da ultima mudanca de status (nao de atividade qualquer), entao a
+    // diferenca ate agora e exatamente isso.
+    //
+    // Formato compacto e de largura estavel, porque a coluna e estreita e o
+    // valor muda a cada segundo: <1min vira "agora", depois "12m", "3h05",
+    // "2d". Nada de "ha 3 minutos e 12 segundos".
+    const since = (ts) => {
+      if (!ts) return '';
+      const secs = Math.floor((Date.now() - millis(ts)) / 1000);
+      if (!isFinite(secs) || secs < 0) return '';
+      if (secs < 60) return 'agora';
+      const mins = Math.floor(secs / 60);
+      if (mins < 60) return `${mins}m`;
+      const hours = Math.floor(mins / 60);
+      if (hours < 24) return `${hours}h${String(mins % 60).padStart(2, '0')}`;
+      return `${Math.floor(hours / 24)}d`;
     };
 
     const DESKTOP = (a) => {
@@ -172,6 +193,7 @@
         <span class="c">${esc(a.agent || '')}</span>
         <span class="c c-status" style="color:${TRIAGE_COLOR[bucket]}">${esc(a.status || '')}</span>
         <span class="c">${hhmm(a.last_active_at)}</span>
+        <span class="c c-since" data-since="${a.last_active_at || ''}">${since(a.last_active_at)}</span>
         <span class="c c-title">${esc(title)}</span>
         <span class="c" style="text-align:right" aria-hidden="true">&rsaquo;</span>
       </div>`;
@@ -232,6 +254,23 @@
         window.__dsk.toggle();
       }
     });
+
+    // A duracao envelhece sozinha: sem isto, "3m" fica congelado ate o relay
+    // mandar a proxima mudanca de status, que pode nao vir por horas.
+    //
+    // Atualiza o textContent dos nos, NAO chama render(): re-renderizar a
+    // lista a cada 15s reescreveria o DOM inteiro por cima da selecao e da
+    // secao Recent aberta/fechada, e o upstream tem guarda para isso
+    // justamente porque incomoda (selectionInside em spaces.js).
+    const tickSince = () => {
+      document.querySelectorAll('#agents .c-since[data-since]').forEach((el) => {
+        const ts = Number(el.dataset.since);
+        if (!ts) return;
+        const next = since(ts);
+        if (el.textContent !== next) el.textContent = next;
+      });
+    };
+    setInterval(tickSince, 15000);
 
     let saved = null;
     try {

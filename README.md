@@ -18,6 +18,7 @@ App de bandeja do Windows (Go) que inicia e para o relay + túnel do `herdr-remo
 
 Não é UI nativa: é a web UI que o relay do `herdr-remote` já serve, carregada num WebView2 e adaptada por um override próprio (`web/desktop.css` + `web/desktop.js`, embutidos no binário via `go:embed`). O override redefine `agentCard` da página para render em linha de tabela (Pane/Agent/Status/HH:MM/Título) e injeta uma folha de estilo; nada no repositório do `herdr-remote` é tocado, então `git pull` do upstream nunca conflita. Se o override estourar (upstream mudou um campo ou uma função), ele cai no card original em vez de esvaziar a lista.
 
+- As colunas são Pane, harness, status, HORA da última mudança de status e QUANTO TEMPO nesse status (`agora`, `12m`, `3h05`, `2d`), derivado de `last_active_at`. A duração é atualizada por um ticker de 15s que reescreve só o texto das células, nunca chamando `render()` — re-renderizar a lista jogaria fora a seleção e o estado aberto/fechado da seção Recent.
 - `Ctrl+Shift+D` ou o botão no header alterna entre o layout de desktop e o original. A escolha fica no `localStorage` da página (`herdr_dsk_mode`).
 
 ### Barra de título própria
