@@ -23,6 +23,13 @@ func (s Session) Since() time.Duration {
 	return time.Since(s.LastActiveAt)
 }
 
+// StatusLine formata o status com o horário (HH:MM) da última atividade
+// embutido, ex. "working · 14:31" -- substitui a coluna Tempo separada
+// (duração relativa) do design anterior.
+func (s Session) StatusLine() string {
+	return s.Status + " · " + s.LastActiveAt.Format("15:04")
+}
+
 // SessionStore mantém o snapshot local das sessões, thread-safe: escrito
 // pela goroutine do SessionClient, lido pela goroutine de UI via Snapshot().
 type SessionStore struct {

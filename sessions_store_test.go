@@ -198,3 +198,15 @@ func TestSessionSinceDuration(t *testing.T) {
 		t.Fatalf("Since() = %v, esperado ~90s", d)
 	}
 }
+
+// TestSessionStatusLineFormatsStatusAndTime cobre a substituicao da
+// duracao relativa por horario absoluto HH:MM embutido na coluna Status
+// (decisao do redesign de UI, ver research/2026-09-08-redesign-...).
+func TestSessionStatusLineFormatsStatusAndTime(t *testing.T) {
+	sess := Session{Status: "working", LastActiveAt: time.Date(2026, 9, 8, 14, 31, 0, 0, time.Local)}
+	got := sess.StatusLine()
+	want := "working · 14:31"
+	if got != want {
+		t.Fatalf("StatusLine() = %q, want %q", got, want)
+	}
+}
