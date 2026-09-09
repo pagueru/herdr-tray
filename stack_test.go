@@ -199,3 +199,35 @@ func TestSessionsWSURLEscapesToken(t *testing.T) {
 		t.Fatalf("SessionsWSURL() = %q, want %q (token deve ser URL-encoded)", got, want)
 	}
 }
+
+func TestSessionsHTTPURLUsesSameHostPortAndToken(t *testing.T) {
+	env := []string{
+		"HERDR_RELAY_HOST=192.168.1.185",
+		"HERDR_RELAY_TOKEN=abc123",
+		"HERDR_RELAY_PORT=9999",
+		"HERDR_TUNNEL_MODE=none",
+	}
+	s, err := newStackFromEnv(env)
+	if err != nil {
+		t.Fatalf("newStackFromEnv: %v", err)
+	}
+	want := "http://192.168.1.185:9999/?token=abc123"
+	if got := s.SessionsHTTPURL(); got != want {
+		t.Errorf("SessionsHTTPURL() = %q, want %q", got, want)
+	}
+	// A URL do WebSocket não pode mudar: é ela que alimenta a contagem de
+	// pendências no tooltip do tray.
+	if ws := s.SessionsWSURL(); ws != "ws://192.168.1.185:9999/?token=abc123" {
+		t.Errorf("SessionsWSURL() mudou: %q", ws)
+	}
+}
+
+func TestSessionsHTTPURLWithoutToken(t *testing.T) {
+	s, err := newStackFromEnv([]string{"HERDR_TUNNEL_MODE=none"})
+	if err != nil {
+		t.Fatalf("newStackFromEnv: %v", err)
+	}
+	if got := s.SessionsHTTPURL(); got != "http://127.0.0.1:8375/" {
+		t.Errorf("SessionsHTTPURL() = %q", got)
+	}
+}
