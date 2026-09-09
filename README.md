@@ -7,7 +7,7 @@ App de bandeja do Windows (Go) que inicia e para o relay + túnel do `herdr-remo
 1. Rode `herdr-tray.exe`. O ícone aparece na bandeja.
 2. Menu: "Iniciar relay + túnel" sobe o relay (`uv run herdr_relay.py`) e, se configurado, o túnel cloudflared; "Parar relay + túnel" derruba os dois na ordem inversa.
 3. "Iniciar com o Windows": registra o app no autostart (`HKCU\...\Run`) e remove a entrada legada `herdr-remote-relay`, se existir.
-4. "Mostrar sessões": abre a janela de sessões, um WebView2 sobre a web UI que o próprio relay serve, num PROCESSO SEPARADO (o mesmo exe com `--sessions`). "Sempre visível (topo)" vale para a próxima abertura, porque o HWND pertence ao outro processo.
+4. "Mostrar sessões": abre a janela de sessões, um WebView2 sobre a web UI que o próprio relay serve, num PROCESSO SEPARADO (o mesmo exe com `--sessions`). "Sempre visível (topo)" age na janela já aberta e também define como a próxima abre.
 
 ## Flags
 
@@ -29,6 +29,9 @@ A barra de título nativa é removida e o header que a página já desenha passa
 - Arrastar usa `winDrag` → `ReleaseCapture()` + `SendMessage(WM_NCLBUTTONDOWN, HTCAPTION)`, e não o `app-region: drag` do CSS, que não é confiável no WebView2 (o `agent-inbox` precisou do mesmo fallback).
 - O CSS dos controles vive em `web/chrome.css`, folha SEPARADA do `web/desktop.css`: o toggle desktop/mobile desliga o `<style>` do layout, e os controles não podem ir junto.
 - `winLog(msg)` é um bind de diagnóstico: escreve em `tray.log` com prefixo `[dsk]`. É o único jeito de ver o que o override fez sem devtools.
+- "Sempre visível (topo)" alcança a janela já aberta apesar de ela viver em outro processo: `SetWindowPos` atravessa processos, então o tray só precisa achar o HWND (varredura por PID do processo filho, em `window_find.go`) e aplicar. Sem janela aberta a chamada é inócua e o valor vale para a próxima abertura.
+- A busca é por PID e não por título ou classe de propósito: `FindWindow` com o título real (`herdr — sessões`, com em dash) devolveu 0, e só achou quando recebeu classe `webview` E título juntos — comportamento que não se explicou; além disso a classe `webview` é genérica de qualquer app feito com `go-webview2`. O PID do filho é a única identidade confiável.
+- Cuidado ao escrever teste em cima dessa janela: o HWND existe ~200ms ANTES de o processo terminar de se montar, então "achei a janela" não é "a janela está pronta". Ver `TestLiveTopmostAlternaNaJanelaAberta`, que usa o topmost pedido na linha de comando como sinal de prontidão. Esse teste é o único caminho para verificar o "Sempre visível" sem clicar no menu do tray; roda com `HERDR_TRAY_LIVE=1`, `HERDR_TRAY_LIVE_URL` e `HERDR_TRAY_LIVE_EXE`.
 - O que se perdeu junto com a barra nativa: o menu de snap layouts do Win11 (hover no botão maximizar) e o menu de sistema no clique direito da barra. Recuperá-los exigiria `WM_NCCALCSIZE`, que precisa subclassar o WndProc do `go-webview2` (avaliado e descartado no ADR-014).
 - `HERDR_TRAY_DEBUG=1` abre a janela com o devtools do WebView2 — o caminho para inspecionar o override sem Chrome externo.
 - Mexer no CSS/JS exige rebuild: os arquivos são embutidos no exe, não lidos do disco.

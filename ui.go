@@ -130,14 +130,16 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 				}
 				continue
 			case <-safeClickedCh(mAlwaysOnTop):
-				// O topmost é decidido na abertura da janela: alternar aqui
-				// só muda o comportamento da PRÓXIMA abertura, porque o HWND
-				// pertence ao outro processo.
+				// Aplica na janela ABERTA e não só na próxima abertura:
+				// SetWindowPos atravessa processos, então o tray alcança o
+				// HWND do processo da janela sem precisar de IPC. Sem janela
+				// aberta, SetTopmost é inócuo e o valor vale para a próxima.
 				if mAlwaysOnTop.Checked() {
 					mAlwaysOnTop.Uncheck()
 				} else {
 					mAlwaysOnTop.Check()
 				}
+				sessions.spawner.SetTopmost(mAlwaysOnTop.Checked())
 				continue
 			case <-ticker.C:
 				// só reaplica o estado abaixo (RefreshRelay + supervisão + tooltip)
