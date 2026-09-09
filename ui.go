@@ -45,10 +45,14 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 	mAutostart := systray.AddMenuItemCheckbox("Iniciar com o Windows", "", store.IsEnabled())
 	var mShowSessions *systray.MenuItem
 	var mAlwaysOnTop *systray.MenuItem
+	var mThemeSutil, mThemeNightOwl *systray.MenuItem
 	if sessions != nil {
 		systray.AddSeparator()
 		mShowSessions = systray.AddMenuItem("Mostrar sessões", "Abre a janela de sessões ativas")
 		mAlwaysOnTop = systray.AddMenuItemCheckbox("Sempre visível (topo)", "", true)
+		mTema := systray.AddMenuItem("Tema", "")
+		mThemeSutil = mTema.AddSubMenuItemCheckbox("Sutil", "", sessions.theme.Name == themeSutil.Name)
+		mThemeNightOwl = mTema.AddSubMenuItemCheckbox("Night Owl", "", sessions.theme.Name == themeNightOwl.Name)
 	}
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("Sair", "Encerra o app e derruba relay/túnel")
@@ -134,6 +138,12 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 				continue
 			case <-safeClickedCh(mAlwaysOnTop):
 				toggleAlwaysOnTop(mAlwaysOnTop, sessions.window, app)
+				continue
+			case <-safeClickedCh(mThemeSutil):
+				selectTheme(themeSutil, mThemeSutil, mThemeNightOwl, sessions, app)
+				continue
+			case <-safeClickedCh(mThemeNightOwl):
+				selectTheme(themeNightOwl, mThemeSutil, mThemeNightOwl, sessions, app)
 				continue
 			case <-ticker.C:
 				// só reaplica o estado abaixo (RefreshRelay + supervisão + tooltip)
@@ -252,5 +262,25 @@ func toggleAlwaysOnTop(item *systray.MenuItem, mw *walk.MainWindow, app *walk.Ap
 		item.Check()
 	} else {
 		item.Uncheck()
+	}
+}
+
+// selectTheme troca o tema ativo, marca o checkbox certo (mutuamente
+// exclusivo, mesmo padrão de toggleAutostart/toggleAlwaysOnTop) e
+// persiste a escolha em theme.json.
+func selectTheme(th Theme, mSutil, mNightOwl *systray.MenuItem, sessions *sessionsUI, app *walk.Application) {
+	app.Synchronize(func() {
+		*sessions.theme = th
+		applyTheme(sessions.window, sessions.tableView, th)
+	})
+	if th.Name == themeSutil.Name {
+		mSutil.Check()
+		mNightOwl.Uncheck()
+	} else {
+		mNightOwl.Check()
+		mSutil.Uncheck()
+	}
+	if err := SaveThemeName(th.Name); err != nil {
+		log.Printf("salvar tema: %v", err)
 	}
 }
