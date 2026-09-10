@@ -83,3 +83,14 @@
   outline: 1px solid var(--muted, #888);
   outline-offset: -3px;
 }
+
+/* Push Notifications não faz sentido no desktop: a janela já tem WebSocket
+   ao vivo pro relay, e o controle só serve pro caso mobile (ADR-009/010).
+   Escondido, não removido -- push.js acessa #pushToggle/#pushStatus direto
+   por getElementById(...).textContent/.style sem guarda de nulo; remover o
+   nó quebraria initPush()/togglePush() com exceção. Vai na folha
+   PERMANENTE de propósito: se fosse desktop.css (a folha desligável), o
+   botão reapareceria ao alternar pra mobile com Ctrl+Shift+D. */
+.setting-group:has(#pushToggle) {
+  display: none;
+}

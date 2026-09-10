@@ -397,6 +397,44 @@
     apply(saved !== '0');
   };
 
+  // ---- Desligar Web Push no desktop -----------------------------------------
+  //
+  // O toast que soa nao vem de codigo de audio explicito -- nao ha
+  // <audio>/Audio() em lugar nenhum do repo. Sai do service worker
+  // (sw.js, evento `push`, sem `silent:true`), disparado toda vez que a
+  // inscricao de push foi ligada alguma vez no perfil (persistente entre
+  // aberturas, %LOCALAPPDATA%\herdr-tray\webview). Push existe pro caso
+  // mobile (ADR-009/010); a janela desktop ja tem WebSocket ao vivo pro
+  // relay, entao aqui so produz ruido. unsubscribe() e o que silencia de
+  // fato -- ninguem mais entrega push pra essa inscricao depois disso.
+  //
+  // `ws`/`pushSubscription`/`updatePushUI` sao bindings lexicos de
+  // state.js/push.js (script classico), NAO propriedades de window --
+  // mesma armadilha que TRIAGE_COLOR ja documenta logo abaixo. Acesso
+  // sempre por identificador nu dentro de try/catch, nunca qualificado em window.
+  const disableDesktopPush = async () => {
+    try {
+      if (!('serviceWorker' in navigator)) return;
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg && (await reg.pushManager.getSubscription());
+      if (!sub) return;
+      // O unsubscribe local e o que de fato silencia; a mensagem pro relay
+      // e so higiene best-effort (o relay ja derruba endpoint morto na
+      // falha de entrega), e o socket provavelmente nem esta aberto ainda
+      // nesse ponto do boot.
+      await sub.unsubscribe();
+      try {
+        if (typeof ws !== 'undefined' && ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'push_unsubscribe', subscription: sub.toJSON() }));
+        }
+      } catch (e) {
+        // best-effort, ver comentário acima
+      }
+    } catch (e) {
+      if (typeof window.winLog === 'function') window.winLog('disableDesktopPush: ' + e.message);
+    }
+  };
+
   // TRIAGE_COLOR e declarado com `const` no topo de web/js/triage.js, entao
   // vive no escopo de script e NAO e propriedade de window: testar
   // window.TRIAGE_COLOR daria false pra sempre e o override nunca instalaria.
@@ -418,4 +456,23 @@
 
   waitFor(chromeReady, installChrome, 'chrome');
   waitFor(layoutReady, installLayout, 'layout');
+
+  // Sem precondicao de DOM: getRegistration() funciona desde o primeiro
+  // tick, nao depende de push.js ter rodado.
+  disableDesktopPush();
+  // UI honesta em Settings: sem isso, "Enabled" fica com endpoint ja morto
+  // ate o operador clicar em algo. Cosmetico -- so depois que push.js
+  // definir updatePushUI.
+  waitFor(
+    () => typeof updatePushUI === 'function',
+    () => {
+      try {
+        pushSubscription = null;
+        updatePushUI();
+      } catch (e) {
+        // cosmetico, nao pode derrubar o resto do override
+      }
+    },
+    'push-ui',
+  );
 })();

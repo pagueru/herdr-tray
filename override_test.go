@@ -84,6 +84,41 @@ func TestEstiloDeChromeNaoVaiNaFolhaDesligavel(t *testing.T) {
 	}
 }
 
+func TestPushDesligadoFicaNaFolhaPermanente(t *testing.T) {
+	// A janela desktop já tem WebSocket ao vivo pro relay; Web Push só serve
+	// ao caso mobile (ADR-009/010) e aqui só produz o toast nativo do
+	// Windows. O controle é escondido em chrome.css (a folha PERMANENTE) --
+	// se fosse desktop.css (a desligável), reapareceria ao alternar pra
+	// mobile com Ctrl+Shift+D.
+	chrome, err := webFS.ReadFile("web/chrome.css")
+	if err != nil {
+		t.Fatalf("ler chrome.css: %v", err)
+	}
+	if !strings.Contains(string(chrome), "#pushToggle") {
+		t.Error("chrome.css deveria esconder o controle de Push Notifications")
+	}
+	layout, err := webFS.ReadFile("web/desktop.css")
+	if err != nil {
+		t.Fatalf("ler desktop.css: %v", err)
+	}
+	if strings.Contains(string(layout), "#pushToggle") {
+		t.Error("regra de esconder push não pode ir em desktop.css (folha desligável); use chrome.css")
+	}
+}
+
+func TestOverrideScriptDesligaWebPushNoDesktop(t *testing.T) {
+	js := overrideScript()
+	if !strings.Contains(js, "disableDesktopPush") {
+		t.Error("script injetado não contém disableDesktopPush")
+	}
+	// Regressão: window.ws não existe -- é binding léxico de state.js. Usar
+	// window.ws silenciosamente nunca envia push_unsubscribe (a checagem
+	// `typeof window.ws !== 'undefined'` é sempre false).
+	if strings.Contains(js, "window.ws") {
+		t.Error("script não pode acessar window.ws (binding léxico, não propriedade de window)")
+	}
+}
+
 func TestAlcaDeRedimensionarNaoPodeSerRecortada(t *testing.T) {
 	// A alça fica fora da caixa da célula (right negativo) para invadir a gap
 	// e ter área de clique confortável. Se a célula recortar o conteúdo, a
