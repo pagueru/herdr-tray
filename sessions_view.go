@@ -31,6 +31,12 @@ func sessionsArgs(url string, topmost bool) []string {
 	return args
 }
 
+// newSessionsCmd é sobrescrevível em teste. Deliberadamente SEM
+// SysProcAttr/HideWindow -- ver comentário em Show().
+var newSessionsCmd = func(name string, args ...string) *exec.Cmd {
+	return exec.Command(name, args...)
+}
+
 // setWindowPosFn é indireção para teste: SetWindowPos real exige HWND de
 // janela viva, não testável sem GUI.
 var setWindowPosFn = win.SetWindowPos
@@ -92,13 +98,20 @@ func (s *sessionsSpawner) Show(url string, topmost bool) error {
 	if s.alive() {
 		return nil
 	}
-	// newCmd (com HideWindow + CREATE_NO_WINDOW), e não uma variante sem esses
-	// flags: MEDIDO em 2026-09-09 que a janela do WebView2 aparece normalmente
-	// mesmo assim (`visivel=True`, rect válido), porque o go-webview2 chama
-	// ShowWindow(SW_SHOW) explicitamente e isso vence o wShowWindow do
-	// STARTUPINFO. Manter o caminho único do pattern do projeto vale mais que
-	// uma exceção que não compra nada.
-	cmd := newCmd(s.exePath, sessionsArgs(url, topmost)...)
+	// NÃO usar newCmd aqui: a medição de 2026-09-09 que concluiu "o
+	// ShowWindow(SW_SHOW) do go-webview2 sempre vence o wShowWindow do
+	// STARTUPINFO" estava incompleta. A regra real do Windows é que o
+	// STARTUPINFO só sobrescreve a PRIMEIRA chamada de ShowWindow do processo,
+	// não necessariamente a da nossa janela -- se uma janela interna do
+	// processo (ex. a do IME, criada automaticamente) fizer essa primeira
+	// chamada antes da nossa, a nossa passa ilesa; se não, o SW_HIDE do
+	// STARTUPINFO vence e a janela fica presa invisível para sempre (achado ao
+	// vivo em 2026-09-10, ERR pendente: duas reproduções via tray real, zero
+	// via spawn sem HideWindow). O binário é `-H=windowsgui`: não existe
+	// console para esconder, então HideWindow/CREATE_NO_WINDOW não compram
+	// nada aqui e só correm o risco. newSessionsCmd fica sem SysProcAttr de
+	// propósito.
+	cmd := newSessionsCmd(s.exePath, sessionsArgs(url, topmost)...)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("abrir janela de sessoes: %w", err)
 	}
