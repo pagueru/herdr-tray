@@ -78,17 +78,27 @@ func TestBadgeICOWithoutPendingIsTheOriginalIcon(t *testing.T) {
 	}
 }
 
-// A cor segue o bucket mais urgente: vermelho com bloqueado, laranja com só
-// `done` não visto -- as mesmas cores do dot da janela.
+// A bolha é vermelha com dígito branco, sem contorno (escolha do operador em
+// 2026-09-16) -- a mesma aparência para blocked e para done não visto.
 //
-// O ponto de prova é (9,10): dentro da bolha (d=2.92 de um raio de 4.5) e fora
-// da caixa do glifo, que ocupa x 10..12 em qualquer dígito.
-func TestBadgeColorFollowsWorstBucket(t *testing.T) {
-	if got := pixelHex(badgeImage(t, Attention{Blocked: 1}, 16), 9, 10); got != "ff5e5eff" {
-		t.Fatalf("bolha com blocked = %s, want ff5e5eff (--red)", got)
-	}
-	if got := pixelHex(badgeImage(t, Attention{Unseen: 1}, 16), 9, 10); got != "f4b93cff" {
-		t.Fatalf("bolha com done não visto = %s, want f4b93cff (--orange)", got)
+// Pontos de prova: (13,13) é fundo da bolha (d=3.54 do centro 10.5,10.5 com raio
+// 5.5) e fica fora da caixa do glifo (que no máximo ocupa x 7..13, y 8..12);
+// (10,10) é o meio do glifo, branco em qualquer dígito da fonte.
+func TestBadgeUsaVermelhoComDigitoBranco(t *testing.T) {
+	for _, caso := range []struct {
+		nome string
+		att  Attention
+	}{
+		{"bloqueado", Attention{Blocked: 1}},
+		{"done não visto", Attention{Unseen: 1}},
+	} {
+		img := badgeImage(t, caso.att, 16)
+		if got := pixelHex(img, 13, 13); got != "ff5e5eff" {
+			t.Errorf("%s: fundo da bolha = %s, want ff5e5eff (--red)", caso.nome, got)
+		}
+		if got := pixelHex(img, 10, 10); got != "ffffffff" {
+			t.Errorf("%s: dígito = %s, want ffffffff (branco)", caso.nome, got)
+		}
 	}
 }
 
@@ -96,8 +106,8 @@ func TestBadgeColorFollowsWorstBucket(t *testing.T) {
 // 3x5), e nada fora do círculo é tocado -- o badge é o canto, não um ícone novo.
 func TestBadgeDrawsTheNumberAndTouchesNothingElse(t *testing.T) {
 	img := badgeImage(t, Attention{Blocked: 1}, 16)
-	if got := pixelHex(img, 11, 11); got != "141414ff" {
-		t.Fatalf("centro do glifo = %s, want 141414ff (dígito)", got)
+	if got := pixelHex(img, 10, 10); got != "ffffffff" {
+		t.Fatalf("centro do glifo = %s, want ffffffff (dígito branco)", got)
 	}
 
 	base := scaleIcon(mustBaseIcon(t), 16)
@@ -114,10 +124,10 @@ func TestBadgeDrawsTheNumberAndTouchesNothingElse(t *testing.T) {
 	}
 }
 
-// 10 ou mais vira "9+": dois glifos, então mais tinta do que um dígito só.
+// 10 ou mais vira "9+": dois glifos, então mais dígito do que um só.
 func TestBadgeTenOrMoreDrawsTwoGlyphs(t *testing.T) {
-	um := inkCount(badgeImage(t, Attention{Blocked: 1}, 16))
-	dois := inkCount(badgeImage(t, Attention{Blocked: 12}, 16))
+	um := digitPixels(badgeImage(t, Attention{Blocked: 1}, 16))
+	dois := digitPixels(badgeImage(t, Attention{Blocked: 12}, 16))
 	if dois <= um {
 		t.Fatalf("'9+' deveria ter mais tinta que um dígito só (1: %d, 12: %d)", um, dois)
 	}
@@ -137,11 +147,11 @@ func TestOverlayIsBubbleOnly(t *testing.T) {
 	if _, _, _, a := img.At(1, 1).RGBA(); a != 0 {
 		t.Fatalf("canto do overlay deveria ser transparente, alpha = %d", a)
 	}
-	if got := pixelHex(img, 11, 11); got != "141414ff" {
-		t.Fatalf("centro do overlay = %s, want o dígito", got)
+	if got := pixelHex(img, 10, 10); got != "ffffffff" {
+		t.Fatalf("centro do overlay = %s, want o dígito branco", got)
 	}
-	if got := pixelHex(img, 9, 10); got != "f4b93cff" {
-		t.Fatalf("bolha do overlay = %s, want f4b93cff (--orange)", got)
+	if got := pixelHex(img, 13, 13); got != "ff5e5eff" {
+		t.Fatalf("bolha do overlay = %s, want ff5e5eff (--red)", got)
 	}
 }
 
@@ -164,11 +174,11 @@ func hex2(v uint32) string {
 	return string([]byte{digits[(v>>4)&0xf], digits[v&0xf]})
 }
 
-func inkCount(img image.Image) int {
+func digitPixels(img image.Image) int {
 	n := 0
 	for y := 0; y < 16; y++ {
 		for x := 0; x < 16; x++ {
-			if pixelHex(img, x, y) == "141414ff" {
+			if pixelHex(img, x, y) == "ffffffff" {
 				n++
 			}
 		}

@@ -36,9 +36,11 @@ var badgeSizes = []int{16, 20, 24, 32, 48}
 const badgeSize = 16
 
 var (
-	badgeRed    = color.NRGBA{0xff, 0x5e, 0x5e, 0xff} // --red do tema escuro da janela
-	badgeOrange = color.NRGBA{0xf4, 0xb9, 0x3c, 0xff} // --orange do mesmo tema
-	badgeInk    = color.NRGBA{0x14, 0x14, 0x14, 0xff} // dígito e borda da bolha
+	// Vermelho com dígito BRANCO (escolha do operador em 2026-09-16). O vermelho
+	// é o `--red` do tema escuro da janela; o branco lê sobre ele porque a bolha
+	// é pequena e o contraste vem da área cheia.
+	badgeRed   = color.NRGBA{0xff, 0x5e, 0x5e, 0xff}
+	badgeDigit = color.NRGBA{0xff, 0xff, 0xff, 0xff}
 )
 
 // Fonte 3x5, um bit por pixel, bit 2 = coluna da esquerda. Desenhada à mão: a
@@ -74,21 +76,24 @@ func decodeBaseIcon() (image.Image, error) {
 	return baseIconImg, baseIconErr
 }
 
-// badgeGeom devolve centro e raio da bolha para um ícone de lado `s`, derivados
-// do desenho de 16px: bolha de 9px de diâmetro encostada no canto inferior
-// direito (o canto de leitura natural, como nos apps de mensagem).
+// badgeGeom devolve centro e raio da bolha para um ícone de lado `s`.
+//
+// A bolha ocupa o canto inferior direito encostando na borda do ícone (é o
+// canto de leitura natural, como nos apps de mensagem) e SEM anel de contorno:
+// o contorno anterior existia para separar a bolha da arte em qualquer fundo,
+// mas o dígito escuro sobre cor cheia já dá o contraste, e o anel comia 1px de
+// raio justamente onde o número precisa de espaço.
 func badgeGeom(s int) (cx, cy, r float64) {
 	k := float64(s) / badgeSize
-	r = 4.5 * k
+	r = badgeRadius * k
 	return float64(s) - r, float64(s) - r, r
 }
 
-func fillFor(att Attention) color.NRGBA {
-	if att.Blocked > 0 {
-		return badgeRed
-	}
-	return badgeOrange
-}
+// badgeRadius é o raio da bolha no tamanho de referência: 11px de diâmetro no
+// ícone de 16px (era 9px com anel). Maior deixa o dígito legível e é o que faz o
+// badge da bandeja e o overlay da barra parecerem a mesma coisa -- o ancoramento
+// do overlay é decisão do shell, então bolha maior sofre menos com a diferença.
+const badgeRadius = 5.5
 
 // glyphsFor devolve os glifos do rótulo: até 9 o próprio número, 10 ou mais
 // vira "9+" (é o que cabe legível em 16px, e limita as variantes do ícone).
@@ -102,25 +107,19 @@ func glyphsFor(count int) [][5]uint8 {
 	return [][5]uint8{digitGlyphs[count]}
 }
 
-// drawBubble desenha a bolha (preenchimento + borda escura de 1px) e o número
-// por cima, com o glifo centrado. Só escreve dentro do círculo: o que estava
-// fora dele é preservado, byte a byte -- é o que permite compor sobre a arte
-// base sem apagar o ícone.
-func drawBubble(img *image.NRGBA, count int, fill color.NRGBA) {
+// drawBubble desenha a bolha (cor cheia, sem contorno) e o número por cima, com
+// o glifo centrado. Só escreve dentro do círculo: o que estava fora dele é
+// preservado, byte a byte -- é o que permite compor sobre a arte base sem apagar
+// o ícone.
+func drawBubble(img *image.NRGBA, count int) {
 	s := img.Bounds().Dx()
 	k := float64(s) / badgeSize
 	cx, cy, r := badgeGeom(s)
 
 	for y := 0; y < s; y++ {
 		for x := 0; x < s; x++ {
-			d := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)
-			switch {
-			case d <= r-1:
-				img.SetNRGBA(x, y, fill)
-			case d <= r:
-				// Borda escura: dá contorno sobre qualquer cor de barra
-				// (barra clara, escura, papel de parede).
-				img.SetNRGBA(x, y, badgeInk)
+			if math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy) <= r {
+				img.SetNRGBA(x, y, badgeRed)
 			}
 		}
 	}
@@ -145,7 +144,7 @@ func drawBubble(img *image.NRGBA, count int, fill color.NRGBA) {
 						if px+dx < 0 || py+dy < 0 || px+dx >= s || py+dy >= s {
 							continue
 						}
-						img.SetNRGBA(px+dx, py+dy, badgeInk)
+						img.SetNRGBA(px+dx, py+dy, badgeDigit)
 					}
 				}
 			}
@@ -220,7 +219,7 @@ func badgeICO(att Attention) []byte {
 	entries := make([]entry, 0, len(badgeSizes))
 	for _, s := range badgeSizes {
 		img := scaleIcon(base, s)
-		drawBubble(img, att.Total(), fillFor(att))
+		drawBubble(img, att.Total())
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, img); err != nil {
 			continue
@@ -246,7 +245,7 @@ func overlayPNG(att Attention) []byte {
 		return nil
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, badgeSize, badgeSize))
-	drawBubble(img, att.Total(), fillFor(att))
+	drawBubble(img, att.Total())
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		return nil
