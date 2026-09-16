@@ -160,6 +160,22 @@ func (a Attention) Worst() string {
 	}
 }
 
+// BlockedIDs devolve os ids dos panes bloqueados. O pisca do botão da janela
+// reage à CHEGADA de um bloqueio novo, então precisa dos ids: contar só o
+// número piscaria quando um bloqueio troca por outro.
+func (s *SessionStore) BlockedIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for id, sess := range s.panes {
+		if sess.Status == "blocked" {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Attention conta o que está esperando o operador -- usado no tooltip do tray e
 // no badge (ícone da bandeja + botão da janela).
 func (s *SessionStore) Attention() Attention {

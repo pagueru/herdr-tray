@@ -128,6 +128,27 @@ func TestSessionStorePartialUpdateKeepsLastSeenAt(t *testing.T) {
 	}
 }
 
+func TestSessionStoreBlockedIDs(t *testing.T) {
+	s := NewSessionStore()
+	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p2", Status: "blocked"},
+		{PaneID: "w1:p1", Status: "blocked"},
+		{PaneID: "w1:p3", Status: "working"},
+		{PaneID: "w1:p4", Status: "done", LastActiveAt: 9000, LastSeenAt: 8000},
+	}})
+
+	// Ordenado: o pisca compara conjuntos, mas ordem estavel deixa o teste e o
+	// log previsiveis.
+	got := s.BlockedIDs()
+	if len(got) != 2 || got[0] != "w1:p1" || got[1] != "w1:p2" {
+		t.Fatalf("BlockedIDs() = %v, want [w1:p1 w1:p2]", got)
+	}
+	// done nao visto NAO pisca: o pisca e do que precisa de resposta.
+	if s.Attention().Unseen != 1 {
+		t.Fatalf("unseen = %d, want 1", s.Attention().Unseen)
+	}
+}
+
 func TestSessionStoreNewBlockedStatusResetsAck(t *testing.T) {
 	s := NewSessionStore()
 	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{

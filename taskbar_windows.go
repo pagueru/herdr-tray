@@ -145,13 +145,19 @@ func (t *taskbarOverlay) aplicar(list *win.ITaskbarList3, r overlayRequest) {
 		return
 	}
 
+	// O texto do hover vai junto: é o caminho nativo de TEXTO da barra, e onde o
+	// número cabe por extenso (o overlay desenhado só lê bem até 9). Sem
+	// pendência volta a ser o título da janela.
+	texto := thumbnailTooltipText(r.att)
+	hrTip := setThumbnailTooltip(list, r.hwnd, texto)
+
 	if r.att.Total() <= 0 {
 		if hr := uint32(list.SetOverlayIcon(r.hwnd, 0, nil)); hr != 0 {
 			log.Printf("badge: limpar overlay hr=0x%x hwnd=%d", hr, r.hwnd)
 			return
 		}
 		t.aplicado = chave
-		log.Printf("badge: overlay limpo (0 pendências) hwnd=%d", r.hwnd)
+		log.Printf("badge: overlay limpo (0 pendências) hwnd=%d tooltip_hr=0x%x", r.hwnd, hrTip)
 		return
 	}
 
@@ -163,7 +169,7 @@ func (t *taskbarOverlay) aplicar(list *win.ITaskbarList3, r overlayRequest) {
 		log.Printf("badge: CreateIconFromResourceEx recusou o overlay (%d bytes)", len(png))
 		return
 	}
-	desc, _ := windows.UTF16PtrFromString(fmt.Sprintf("%d pendência(s)", r.att.Total()))
+	desc, _ := windows.UTF16PtrFromString(attentionDetail(r.att))
 	hr := uint32(list.SetOverlayIcon(r.hwnd, hicon, desc))
 	// A Shell copia o ícone: destruir aqui evita vazar HICON a cada mudança.
 	destroyIcon(hicon)
@@ -172,7 +178,36 @@ func (t *taskbarOverlay) aplicar(list *win.ITaskbarList3, r overlayRequest) {
 		return
 	}
 	t.aplicado = chave
-	log.Printf("badge: %d pendência(s) (%s) no overlay hwnd=%d", r.att.Total(), r.att.Worst(), r.hwnd)
+	log.Printf("badge: %d pendência(s) (%s) no overlay hwnd=%d tooltip=%q tooltip_hr=0x%x", r.att.Total(), r.att.Worst(), r.hwnd, texto, hrTip)
+}
+
+// setThumbnailTooltip chama ITaskbarList3::SetThumbnailTooltip -- o texto que
+// aparece ao pousar o mouse no botão da janela na barra. A `tailscale/win` não
+// embrulha este método (como não embrulha o HrInit): o campo do vtable é o
+// PONTEIRO da função, não o endereço do slot.
+func setThumbnailTooltip(list *win.ITaskbarList3, hwnd win.HWND, texto string) uint32 {
+	desc, err := windows.UTF16PtrFromString(texto)
+	if err != nil {
+		return 0x80070057 // E_INVALIDARG
+	}
+	fn := list.LpVtbl.SetThumbnailTooltip
+	r, _, _ := syscall.Syscall(fn, 3, uintptr(unsafe.Pointer(list)), uintptr(hwnd), uintptr(unsafe.Pointer(desc)))
+	return uint32(r)
+}
+
+// flashWindow pisca o botão da janela na barra até ela vir para a frente
+// (FLASHW_TIMERNOFG): é o "presta atenção" nativo, que para sozinho quando o
+// operador abre a janela. Sem estado -- some depois.
+func flashWindow(hwnd win.HWND) {
+	if hwnd == 0 {
+		return
+	}
+	info := win.FLASHWINFO{
+		CbSize: uint32(unsafe.Sizeof(win.FLASHWINFO{})),
+		Hwnd:   hwnd,
+		Flags:  win.FLASHW_ALL | win.FLASHW_TIMERNOFG,
+	}
+	win.FlashWindowEx(&info)
 }
 
 // createIconFromResource monta o HICON a partir dos bytes de uma entrada PNG

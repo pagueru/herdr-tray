@@ -63,3 +63,44 @@ func TestTooltipText(t *testing.T) {
 		})
 	}
 }
+
+// O tooltip do botão da barra é o caminho nativo de TEXTO: mantém o título da
+// janela (o que o Windows mostraria) e acrescenta o detalhe por extenso -- é
+// onde o número cabe mesmo quando o badge desenhado não lê (10 ou mais).
+func TestThumbnailTooltipText(t *testing.T) {
+	if got := thumbnailTooltipText(Attention{}); got != sessionsWindowTitle {
+		t.Fatalf("sem pendência = %q, want o título da janela %q", got, sessionsWindowTitle)
+	}
+	got := thumbnailTooltipText(Attention{Blocked: 1, Unseen: 3})
+	want := sessionsWindowTitle + " · 1 bloqueado(s) · 3 concluído(s) sem ver"
+	if got != want {
+		t.Fatalf("com pendências = %q, want %q", got, want)
+	}
+	if so := thumbnailTooltipText(Attention{Unseen: 2}); !strings.Contains(so, "2 concluído(s) sem ver") {
+		t.Fatalf("só done não visto = %q", so)
+	}
+}
+
+// O pisca é do botão da janela e serve para a CHEGADA de um bloqueio: não no
+// boot (o que já estava bloqueado não é novidade), não a cada tique, e não
+// quando um bloqueio apenas troca por outro.
+func TestBlockedTrackerPiscaSoNaChegada(t *testing.T) {
+	b := &blockedTracker{}
+	if novos := b.novos([]string{"w1:p1"}); len(novos) != 0 {
+		t.Fatalf("primeira rodada (boot) não deveria piscar: %v", novos)
+	}
+	if novos := b.novos([]string{"w1:p1"}); len(novos) != 0 {
+		t.Fatalf("mesmo bloqueio de novo não deveria piscar: %v", novos)
+	}
+	if novos := b.novos([]string{"w1:p1", "w1:p2"}); len(novos) != 1 || novos[0] != "w1:p2" {
+		t.Fatalf("bloqueio novo deveria piscar uma vez: %v", novos)
+	}
+	if novos := b.novos([]string{"w1:p2"}); len(novos) != 0 {
+		t.Fatalf("troca de bloqueio (p1 saiu, p2 ficou) não deveria piscar: %v", novos)
+	}
+	// Saiu e voltou: é chegada de novo.
+	b.novos([]string{})
+	if novos := b.novos([]string{"w1:p2"}); len(novos) != 1 {
+		t.Fatalf("bloqueio que voltou deveria piscar: %v", novos)
+	}
+}

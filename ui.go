@@ -83,6 +83,12 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 		}
 		return sessions.store.Attention()
 	}
+	bloqueados := func() []string {
+		if sessions == nil {
+			return nil
+		}
+		return sessions.store.BlockedIDs()
+	}
 
 	// Badge de pendências: número desenhado no ícone da bandeja (o Windows não
 	// tem badge nativo lá) e overlay no botão da janela na barra de tarefas.
@@ -92,7 +98,8 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 	// overlay tem cache próprio, do lado da goroutine de COM.
 	var lastBadge string
 	overlay := newTaskbarOverlay()
-	applyBadge := func(a Attention) {
+	pisca := &blockedTracker{}
+	applyBadge := func(a Attention, bloqueados []string) {
 		chave := fmt.Sprintf("%d|%s", a.Total(), a.Worst())
 		if chave != lastBadge {
 			systray.SetIcon(badgeICO(a))
@@ -104,11 +111,19 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 		}
 		// A varredura de janela é do loop de eventos (window_find.go documenta
 		// uma varredura por vez); quem aplica o overlay é a goroutine de COM.
+		hwnd := sessions.spawner.windowHWND()
 		overlay.Request(overlayRequest{
-			hwnd:  sessions.spawner.windowHWND(),
+			hwnd:  hwnd,
 			att:   a,
 			shell: shellWindowPID(),
 		})
+		// O overlay mostra o número; o pisca é o que faz olhar. Só na CHEGADA
+		// de um bloqueio novo -- sem janela aberta não há botão para piscar, e
+		// a chegada fica registrada (abrir depois não pisca por isso).
+		if novos := pisca.novos(bloqueados); len(novos) > 0 && hwnd != 0 {
+			flashWindow(hwnd)
+			log.Printf("badge: piscando o botão da janela (%d bloqueio(s) novo(s))", len(novos))
+		}
 	}
 
 	if stack == nil {
@@ -117,7 +132,7 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 		systray.SetTooltip("herdr-remote: configuração inválida (ver tray.log)")
 	} else {
 		refreshUI(stack, mStart, mStop, brokenCache, att())
-		applyBadge(att())
+		applyBadge(att(), bloqueados())
 		if autoStart && !stack.IsRunning() {
 			startAsync("iniciando", stack.Start)
 		}
@@ -182,10 +197,37 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 			}
 			// Fora do bloco acima de propósito: o badge não depende do relay nem
 			// do túnel estarem no ar, só da contagem que o SessionClient mantém.
-			applyBadge(att())
+			applyBadge(att(), bloqueados())
 		}
 	}()
 
+}
+
+// attentionDetail descreve a contagem por extenso, sem prefixo. Uma função só
+// para os dois tooltips (o da bandeja e o do botão da janela) e para o texto do
+// overlay, para não divergirem.
+func attentionDetail(att Attention) string {
+	switch {
+	case att.Total() == 0:
+		return ""
+	case att.Blocked > 0 && att.Unseen > 0:
+		return fmt.Sprintf("%d bloqueado(s) · %d concluído(s) sem ver", att.Blocked, att.Unseen)
+	case att.Blocked > 0:
+		return fmt.Sprintf("%d bloqueado(s)", att.Blocked)
+	default:
+		return fmt.Sprintf("%d concluído(s) sem ver", att.Unseen)
+	}
+}
+
+// thumbnailTooltipText é o texto do hover do botão da janela na barra: o título
+// da janela (o que o Windows mostraria) mais o detalhe das pendências. É o
+// caminho nativo de TEXTO da barra -- e é onde o número cabe por extenso, já que
+// o overlay desenhado só garante leitura até 9.
+func thumbnailTooltipText(att Attention) string {
+	if detalhe := attentionDetail(att); detalhe != "" {
+		return sessionsWindowTitle + " · " + detalhe
+	}
+	return sessionsWindowTitle
 }
 
 // tooltipText decide o texto do tooltip do tray -- é o que refreshUI usa no
@@ -198,14 +240,8 @@ func tooltipText(statusText string, broken bool, att Attention) string {
 	if broken {
 		tooltip += " · autostart quebrado (caminho não encontrado)"
 	}
-	switch {
-	case att.Total() == 0:
-	case att.Blocked > 0 && att.Unseen > 0:
-		tooltip += fmt.Sprintf(" · %d bloqueado(s) · %d concluído(s) sem ver", att.Blocked, att.Unseen)
-	case att.Blocked > 0:
-		tooltip += fmt.Sprintf(" · %d bloqueado(s)", att.Blocked)
-	default:
-		tooltip += fmt.Sprintf(" · %d concluído(s) sem ver", att.Unseen)
+	if detalhe := attentionDetail(att); detalhe != "" {
+		tooltip += " · " + detalhe
 	}
 	return tooltip
 }
@@ -244,6 +280,37 @@ func toggleAutostart(item *systray.MenuItem, store AutostartStore) {
 // onExit derruba relay+túnel ao sair do app pelo menu "Sair". NÃO dispara
 // se o processo do tray for morto por fora (ex. Task Manager) — limitação
 // conhecida, documentada no README (herdada do opencode-tray).
+// blockedTracker lembra quais panes já estavam bloqueados, para piscar o botão
+// da janela só na CHEGADA de um bloqueio novo: não no boot (o que já estava
+// bloqueado quando o app subiu não é novidade), nem a cada tique, nem quando um
+// bloqueio simplesmente troca por outro.
+type blockedTracker struct {
+	visto  map[string]bool
+	inicio bool
+}
+
+// novos devolve os ids bloqueados que não estavam na rodada anterior. A primeira
+// rodada devolve vazio e apenas registra o estado.
+func (b *blockedTracker) novos(ids []string) []string {
+	if b.visto == nil {
+		b.visto = make(map[string]bool, len(ids))
+	}
+	var novos []string
+	for _, id := range ids {
+		if !b.visto[id] && b.inicio {
+			novos = append(novos, id)
+		}
+	}
+	for id := range b.visto {
+		delete(b.visto, id)
+	}
+	for _, id := range ids {
+		b.visto[id] = true
+	}
+	b.inicio = true
+	return novos
+}
+
 func onExit(stack *Stack) {
 	if stack != nil {
 		_ = stack.Stop()
