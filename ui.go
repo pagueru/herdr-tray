@@ -77,11 +77,38 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 		}()
 	}
 
-	pendingCount := func() int {
+	att := func() Attention {
 		if sessions == nil {
-			return 0
+			return Attention{}
 		}
-		return sessions.store.PendingCount()
+		return sessions.store.Attention()
+	}
+
+	// Badge de pendências: número desenhado no ícone da bandeja (o Windows não
+	// tem badge nativo lá) e overlay no botão da janela na barra de tarefas.
+	//
+	// lastBadge guarda o par já aplicado: o ticker roda a cada 5s, e reescrever
+	// o mesmo ícone só gastaria arquivo temporário e HICON do systray à toa. O
+	// overlay tem cache próprio, do lado da goroutine de COM.
+	var lastBadge string
+	overlay := newTaskbarOverlay()
+	applyBadge := func(a Attention) {
+		chave := fmt.Sprintf("%d|%s", a.Total(), a.Worst())
+		if chave != lastBadge {
+			systray.SetIcon(badgeICO(a))
+			lastBadge = chave
+			log.Printf("badge: %d pendência(s) (%s) na bandeja", a.Total(), a.Worst())
+		}
+		if sessions == nil {
+			return
+		}
+		// A varredura de janela é do loop de eventos (window_find.go documenta
+		// uma varredura por vez); quem aplica o overlay é a goroutine de COM.
+		overlay.Request(overlayRequest{
+			hwnd:  sessions.spawner.windowHWND(),
+			att:   a,
+			shell: shellWindowPID(),
+		})
 	}
 
 	if stack == nil {
@@ -89,7 +116,8 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 		mStop.Disable()
 		systray.SetTooltip("herdr-remote: configuração inválida (ver tray.log)")
 	} else {
-		refreshUI(stack, mStart, mStop, brokenCache, pendingCount())
+		refreshUI(stack, mStart, mStop, brokenCache, att())
+		applyBadge(att())
 		if autoStart && !stack.IsRunning() {
 			startAsync("iniciando", stack.Start)
 		}
@@ -150,25 +178,34 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 			if stack != nil && !busy {
 				stack.RefreshRelay()
 				stack.ReapOrphanedTunnel()
-				refreshUI(stack, mStart, mStop, brokenCache, pendingCount())
+				refreshUI(stack, mStart, mStop, brokenCache, att())
 			}
+			// Fora do bloco acima de propósito: o badge não depende do relay nem
+			// do túnel estarem no ar, só da contagem que o SessionClient mantém.
+			applyBadge(att())
 		}
 	}()
 
 }
 
-// tooltipText é a ÚNICA função que decide o texto do tooltip do tray --
-// tanto refreshUI (chamado no loop de eventos principal) quanto o ticker de
-// blink (que só reporta a contagem de pendências, nunca "iniciando…"/status
-// de autostart) usam esta função, para nunca haver dois escritores
-// competindo em textos diferentes no mesmo tooltip.
-func tooltipText(statusText string, broken bool, pending int) string {
+// tooltipText decide o texto do tooltip do tray -- é o que refreshUI usa no
+// tick, e o que o ticker de blink reportava antes. NÃO é o único escritor do
+// tooltip: startAsync ("iniciando…") e o ramo de configuração inválida em
+// onReady escrevem direto, de propósito -- são estados transitórios que não
+// passam pelo estado do Stack.
+func tooltipText(statusText string, broken bool, att Attention) string {
 	tooltip := "herdr-remote: " + statusText
 	if broken {
 		tooltip += " · autostart quebrado (caminho não encontrado)"
 	}
-	if pending > 0 {
-		tooltip += fmt.Sprintf(" · %d pendência(s)", pending)
+	switch {
+	case att.Total() == 0:
+	case att.Blocked > 0 && att.Unseen > 0:
+		tooltip += fmt.Sprintf(" · %d bloqueado(s) · %d concluído(s) sem ver", att.Blocked, att.Unseen)
+	case att.Blocked > 0:
+		tooltip += fmt.Sprintf(" · %d bloqueado(s)", att.Blocked)
+	default:
+		tooltip += fmt.Sprintf(" · %d concluído(s) sem ver", att.Unseen)
 	}
 	return tooltip
 }
@@ -176,8 +213,8 @@ func tooltipText(statusText string, broken bool, pending int) string {
 // refreshUI atualiza tooltip e habilita/desabilita Start/Stop conforme o
 // estado do Stack, e sinaliza autostart quebrado via `broken` (calculado
 // fora, não a cada chamada — ver comentário de brokenCache em onReady).
-func refreshUI(stack *Stack, mStart, mStop *systray.MenuItem, broken bool, pending int) {
-	systray.SetTooltip(tooltipText(stack.StatusText(), broken, pending))
+func refreshUI(stack *Stack, mStart, mStop *systray.MenuItem, broken bool, att Attention) {
+	systray.SetTooltip(tooltipText(stack.StatusText(), broken, att))
 	if stack.IsRunning() {
 		mStart.Disable()
 		mStop.Enable()

@@ -1,0 +1,287 @@
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/binary"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
+	"sync"
+)
+
+// Desenho do badge de pendências e serialização do ícone.
+//
+// Por que desenhar em Go: no Windows não existe badge nativo na bandeja nem
+// texto em ícone -- a única forma de mostrar "quantos" é gerar o bitmap. O
+// número sai de uma fonte 3x5 na mão (cabe em 16x16, e duas casas também) e a
+// arte base vem do PNG que já versionamos em winres/.
+//
+// O ICO gerado usa entradas PNG, o mesmo formato do icon.ico atual do app (10
+// entradas PNG, 16..256, medido) -- que o LoadImage aceita. O `9+` limita as
+// variantes a 11, então o churn de arquivo temporário do systray (um por
+// conteúdo distinto, cache por md5) não cresce com o número de pendências.
+
+//go:embed winres/icon-256.png
+var iconPNG []byte
+
+// badgeSizes são os tamanhos que o ICO carrega. A bandeja pede a métrica de
+// sistema (SM_CXICON, que escala com o DPI) com LR_DEFAULTSIZE, e o LoadImage
+// escolhe a entrada mais próxima -- sem elas, o Windows reduz a arte sozinho.
+var badgeSizes = []int{16, 20, 24, 32, 48}
+
+// badgeSize é o tamanho de referência do desenho: a geometria é definida aqui
+// e escalada para os outros tamanhos, e é o tamanho do overlay.
+const badgeSize = 16
+
+var (
+	badgeRed    = color.NRGBA{0xff, 0x5e, 0x5e, 0xff} // --red do tema escuro da janela
+	badgeOrange = color.NRGBA{0xf4, 0xb9, 0x3c, 0xff} // --orange do mesmo tema
+	badgeInk    = color.NRGBA{0x14, 0x14, 0x14, 0xff} // dígito e borda da bolha
+)
+
+// Fonte 3x5, um bit por pixel, bit 2 = coluna da esquerda. Desenhada à mão: a
+// alternativa seria arrastar golang.org/x/image/font para escrever dois
+// caracteres.
+var digitGlyphs = [10][5]uint8{
+	{0b111, 0b101, 0b101, 0b101, 0b111}, // 0
+	{0b010, 0b110, 0b010, 0b010, 0b111}, // 1
+	{0b111, 0b001, 0b111, 0b100, 0b111}, // 2
+	{0b111, 0b001, 0b111, 0b001, 0b111}, // 3
+	{0b101, 0b101, 0b111, 0b001, 0b001}, // 4
+	{0b111, 0b100, 0b111, 0b001, 0b111}, // 5
+	{0b111, 0b100, 0b111, 0b101, 0b111}, // 6
+	{0b111, 0b001, 0b001, 0b001, 0b001}, // 7
+	{0b111, 0b101, 0b111, 0b101, 0b111}, // 8
+	{0b111, 0b101, 0b111, 0b001, 0b111}, // 9
+}
+
+var plusGlyph = [5]uint8{0b010, 0b010, 0b111, 0b010, 0b010}
+
+var (
+	baseIconOnce sync.Once
+	baseIconImg  image.Image
+	baseIconErr  error
+)
+
+// decodeBaseIcon decodifica a arte base uma vez (o badge é redesenhado a cada
+// mudança de contagem, e o PNG é 256x256).
+func decodeBaseIcon() (image.Image, error) {
+	baseIconOnce.Do(func() {
+		baseIconImg, baseIconErr = png.Decode(bytes.NewReader(iconPNG))
+	})
+	return baseIconImg, baseIconErr
+}
+
+// badgeGeom devolve centro e raio da bolha para um ícone de lado `s`, derivados
+// do desenho de 16px: bolha de 9px de diâmetro encostada no canto inferior
+// direito (o canto de leitura natural, como nos apps de mensagem).
+func badgeGeom(s int) (cx, cy, r float64) {
+	k := float64(s) / badgeSize
+	r = 4.5 * k
+	return float64(s) - r, float64(s) - r, r
+}
+
+func fillFor(att Attention) color.NRGBA {
+	if att.Blocked > 0 {
+		return badgeRed
+	}
+	return badgeOrange
+}
+
+// glyphsFor devolve os glifos do rótulo: até 9 o próprio número, 10 ou mais
+// vira "9+" (é o que cabe legível em 16px, e limita as variantes do ícone).
+func glyphsFor(count int) [][5]uint8 {
+	if count > 9 {
+		return [][5]uint8{digitGlyphs[9], plusGlyph}
+	}
+	if count < 0 {
+		count = 0
+	}
+	return [][5]uint8{digitGlyphs[count]}
+}
+
+// drawBubble desenha a bolha (preenchimento + borda escura de 1px) e o número
+// por cima, com o glifo centrado. Só escreve dentro do círculo: o que estava
+// fora dele é preservado, byte a byte -- é o que permite compor sobre a arte
+// base sem apagar o ícone.
+func drawBubble(img *image.NRGBA, count int, fill color.NRGBA) {
+	s := img.Bounds().Dx()
+	k := float64(s) / badgeSize
+	cx, cy, r := badgeGeom(s)
+
+	for y := 0; y < s; y++ {
+		for x := 0; x < s; x++ {
+			d := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)
+			switch {
+			case d <= r-1:
+				img.SetNRGBA(x, y, fill)
+			case d <= r:
+				// Borda escura: dá contorno sobre qualquer cor de barra
+				// (barra clara, escura, papel de parede).
+				img.SetNRGBA(x, y, badgeInk)
+			}
+		}
+	}
+
+	label := glyphsFor(count)
+	// 3 colunas por glifo + 1 de espaço entre eles; 5 linhas de altura.
+	w := float64(3*len(label)+len(label)-1) * k
+	h := 5 * k
+	x0 := int(math.Round(cx - w/2))
+	y0 := int(math.Round(cy - h/2))
+	for i, glyph := range label {
+		gx := float64(x0) + float64(i)*4*k
+		for row := 0; row < 5; row++ {
+			for col := 0; col < 3; col++ {
+				if glyph[row]&(1<<uint(2-col)) == 0 {
+					continue
+				}
+				px := int(math.Round(gx + float64(col)*k))
+				py := int(math.Round(float64(y0) + float64(row)*k))
+				for dy := 0; dy < int(k); dy++ {
+					for dx := 0; dx < int(k); dx++ {
+						if px+dx < 0 || py+dy < 0 || px+dx >= s || py+dy >= s {
+							continue
+						}
+						img.SetNRGBA(px+dx, py+dy, badgeInk)
+					}
+				}
+			}
+		}
+	}
+}
+
+// scaleIcon reduz a arte base por box filter (média dos pixels de origem de
+// cada célula de destino), ponderada por alpha para não formar halo nas bordas
+// transparentes. Feito à mão para não arrastar dependência de imagem só por
+// isso.
+//
+// O destino é NRGBA (cor não-premultiplicada), que é exatamente o que a média
+// ponderada produz e o que o PNG espera: guardar em image.RGBA (premultiplicado)
+// escureceria a cor dos pixels semitransparentes da borda no encode.
+func scaleIcon(src image.Image, size int) *image.NRGBA {
+	b := src.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for y := 0; y < size; y++ {
+		y0 := b.Min.Y + y*sh/size
+		y1 := b.Min.Y + (y+1)*sh/size
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
+		for x := 0; x < size; x++ {
+			x0 := b.Min.X + x*sw/size
+			x1 := b.Min.X + (x+1)*sw/size
+			if x1 <= x0 {
+				x1 = x0 + 1
+			}
+			var sumA, sumR, sumG, sumB, n uint64
+			for yy := y0; yy < y1; yy++ {
+				for xx := x0; xx < x1; xx++ {
+					r, g, bl, a := src.At(xx, yy).RGBA()
+					sumA += uint64(a)
+					sumR += uint64(r) * uint64(a)
+					sumG += uint64(g) * uint64(a)
+					sumB += uint64(bl) * uint64(a)
+					n++
+				}
+			}
+			px := color.NRGBA{A: uint8((sumA / n) >> 8)}
+			if sumA > 0 {
+				px.R = uint8((sumR / sumA) >> 8)
+				px.G = uint8((sumG / sumA) >> 8)
+				px.B = uint8((sumB / sumA) >> 8)
+			}
+			if px.A == 0 {
+				// Alpha arredondado para zero é pixel invisível: zerar o RGB
+				// também evita um resíduo de cor que sobrevive ao encode PNG e
+				// reaparece como pixel "pintado" em comparação byte a byte.
+				px = color.NRGBA{}
+			}
+			dst.SetNRGBA(x, y, px)
+		}
+	}
+	return dst
+}
+
+// badgeICO é o ícone da bandeja: a arte base com a bolha no canto. Sem
+// pendência devolve o iconFile original, byte a byte.
+func badgeICO(att Attention) []byte {
+	if att.Total() <= 0 {
+		return iconFile
+	}
+	base, err := decodeBaseIcon()
+	if err != nil {
+		return iconFile // sem a arte base, o ícone original é melhor que nada
+	}
+	type entry = icoEntryData
+	entries := make([]entry, 0, len(badgeSizes))
+	for _, s := range badgeSizes {
+		img := scaleIcon(base, s)
+		drawBubble(img, att.Total(), fillFor(att))
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			continue
+		}
+		entries = append(entries, entry{buf.Bytes(), s})
+	}
+	if len(entries) == 0 {
+		return iconFile
+	}
+	return encodeICO(entries)
+}
+
+// overlayPNG é o overlay do botão da janela na barra de tarefas: SÓ a bolha,
+// com fundo transparente -- ele é desenhado por cima do ícone do botão, então
+// carregar a arte base taparia o ícone do app. Sem pendência devolve nil, que o
+// chamador traduz em "limpa o overlay".
+//
+// Formato: PNG, como o ICO do ícone (o `CreateIconFromResourceEx` aceito com
+// PNG foi medido no review do oracle; se a barra desenhar errado, o plano B é a
+// entrada DIB).
+func overlayPNG(att Attention) []byte {
+	if att.Total() <= 0 {
+		return nil
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, badgeSize, badgeSize))
+	drawBubble(img, att.Total(), fillFor(att))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil
+	}
+	return buf.Bytes()
+}
+
+// icoEntryData é uma entrada do ICO: os bytes já codificados e o lado do
+// quadrado, que vira a largura/altura do diretório.
+type icoEntryData struct {
+	data []byte
+	size int
+}
+
+// encodeICO monta o arquivo ICO: ICONDIR + N entradas + os dados de cada uma
+// (aqui, PNG inteiro, como o icon.ico do projeto).
+func encodeICO(entries []icoEntryData) []byte {
+	var buf bytes.Buffer
+	binary.Write(&buf, binary.LittleEndian, uint16(0)) // reservado
+	binary.Write(&buf, binary.LittleEndian, uint16(1)) // 1 = ícone
+	binary.Write(&buf, binary.LittleEndian, uint16(len(entries)))
+	offset := 6 + 16*len(entries)
+	for _, e := range entries {
+		buf.WriteByte(byte(e.size))                         // largura (256 seria 0)
+		buf.WriteByte(byte(e.size))                         // altura
+		buf.WriteByte(0)                                    // cores da paleta
+		buf.WriteByte(0)                                    // reservado
+		binary.Write(&buf, binary.LittleEndian, uint16(1))  // planos
+		binary.Write(&buf, binary.LittleEndian, uint16(32)) // bpp
+		binary.Write(&buf, binary.LittleEndian, uint32(len(e.data)))
+		binary.Write(&buf, binary.LittleEndian, uint32(offset))
+		offset += len(e.data)
+	}
+	for _, e := range entries {
+		buf.Write(e.data)
+	}
+	return buf.Bytes()
+}

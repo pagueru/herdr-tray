@@ -16,7 +16,12 @@ type Session struct {
 	Title        string
 	Label        string
 	LastActiveAt time.Time
-	Acked        bool
+	// LastSeenAt é quando o operador abriu ou dirigiu o pane através do relay
+	// (o relay carimba seen_at no foco e nas mensagens de SEEN_ON). É o que
+	// distingue um `done` que ninguém viu de um `done` já resolvido -- ver
+	// Attention().
+	LastSeenAt time.Time
+	Acked      bool
 }
 
 func (s Session) Since() time.Duration {
@@ -89,6 +94,9 @@ func (s *SessionStore) mergePane(current Session, p PanePayload) Session {
 	if p.LastActiveAt != 0 {
 		current.LastActiveAt = time.UnixMilli(p.LastActiveAt)
 	}
+	if p.LastSeenAt != 0 {
+		current.LastSeenAt = time.UnixMilli(p.LastSeenAt)
+	}
 	if current.Status == "blocked" && !wasBlocked {
 		current.Acked = false
 	}
@@ -123,17 +131,50 @@ func (s *SessionStore) Snapshot() []Session {
 	return out
 }
 
-// PendingCount conta sessões em "blocked" -- usado no tooltip do tray, que
-// deve refletir pendências reais mesmo já reconhecidas na tela (Acked só
-// para o blink, não resolve o bloqueio no agente).
-func (s *SessionStore) PendingCount() int {
+// Attention é o que conta como "esperando o operador" -- a mesma definição das
+// seções Needs you e Ready · unseen da janela, e o número do badge:
+//
+//   - Blocked: agente parado num pedido de permissão/pergunta;
+//   - Unseen:  `done` que o operador ainda não abriu (no relay, `active_at >
+//     seen_at`; no Herdr, o `done` vira `idle` quando a tab é focada).
+//
+// Acked NÃO entra na conta: reconhecer na tela não resolve o bloqueio no
+// agente, então um bloqueado continua pendente até ser respondido.
+type Attention struct {
+	Blocked int
+	Unseen  int
+}
+
+func (a Attention) Total() int { return a.Blocked + a.Unseen }
+
+// Worst é o bucket mais urgente, que decide a cor do badge: vermelho quando há
+// alguém bloqueado, laranja quando só há `done` não visto, vazio sem nada.
+func (a Attention) Worst() string {
+	switch {
+	case a.Blocked > 0:
+		return "blocked"
+	case a.Unseen > 0:
+		return "unseen"
+	default:
+		return ""
+	}
+}
+
+// Attention conta o que está esperando o operador -- usado no tooltip do tray e
+// no badge (ícone da bandeja + botão da janela).
+func (s *SessionStore) Attention() Attention {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := 0
+	var att Attention
 	for _, sess := range s.panes {
-		if sess.Status == "blocked" {
-			n++
+		switch {
+		case sess.Status == "blocked":
+			att.Blocked++
+		case sess.Status == "done" && sess.LastActiveAt.After(sess.LastSeenAt):
+			// Sem carimbo do relay (os dois zero), After é falso: um cliente
+			// antigo não inventa pendência.
+			att.Unseen++
 		}
 	}
-	return n
+	return att
 }

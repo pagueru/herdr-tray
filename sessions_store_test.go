@@ -51,16 +51,80 @@ func TestSessionStoreIgnoresUnknownMessageType(t *testing.T) {
 	}
 }
 
-func TestSessionStorePendingCountsOnlyBlocked(t *testing.T) {
+func TestSessionStoreAttentionCountsBlockedAndUnseenDone(t *testing.T) {
 	s := NewSessionStore()
 	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
-		{PaneID: "w1:p1", Status: "blocked"},
+		{PaneID: "w1:p1", Status: "blocked", LastActiveAt: 1000, LastSeenAt: 500},
 		{PaneID: "w1:p2", Status: "working"},
 		{PaneID: "w1:p3", Status: "blocked"},
+		// Terminou e ninguem abriu: conta.
+		{PaneID: "w1:p4", Status: "done", LastActiveAt: 9000, LastSeenAt: 8000},
+		// Terminou e o operador ja olhou: nao conta.
+		{PaneID: "w1:p5", Status: "done", LastActiveAt: 8000, LastSeenAt: 9000},
+		{PaneID: "w1:p6", Status: "idle", LastActiveAt: 9000, LastSeenAt: 9000},
+		{PaneID: "w1:p7", Status: "unknown"},
 	}})
 
-	if got := s.PendingCount(); got != 2 {
-		t.Fatalf("PendingCount() = %d, want 2", got)
+	att := s.Attention()
+	if att.Blocked != 2 {
+		t.Fatalf("Blocked = %d, want 2", att.Blocked)
+	}
+	if att.Unseen != 1 {
+		t.Fatalf("Unseen = %d, want 1", att.Unseen)
+	}
+	if att.Total() != 3 {
+		t.Fatalf("Total() = %d, want 3", att.Total())
+	}
+	if att.Worst() != "blocked" {
+		t.Fatalf("Worst() = %q, want blocked", att.Worst())
+	}
+}
+
+func TestSessionStoreAttentionOrangeWhenOnlyUnseenDone(t *testing.T) {
+	s := NewSessionStore()
+	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p1", Status: "done", LastActiveAt: 9000, LastSeenAt: 8000},
+		{PaneID: "w1:p2", Status: "done", LastActiveAt: 9000, LastSeenAt: 8000},
+	}})
+
+	att := s.Attention()
+	if att.Unseen != 2 || att.Blocked != 0 {
+		t.Fatalf("Attention() = %+v, want 2 unseen e 0 blocked", att)
+	}
+	if att.Worst() != "unseen" {
+		t.Fatalf("Worst() = %q, want unseen", att.Worst())
+	}
+}
+
+func TestSessionStoreAttentionEmptyWithoutPending(t *testing.T) {
+	s := NewSessionStore()
+	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p1", Status: "working"},
+		{PaneID: "w1:p2", Status: "idle", LastActiveAt: 9000, LastSeenAt: 9000},
+	}})
+
+	att := s.Attention()
+	if att.Total() != 0 || att.Worst() != "" {
+		t.Fatalf("Attention() = %+v (Worst %q), want zero e vazio", att, att.Worst())
+	}
+}
+
+// Um agent_update parcial (so status) nao pode apagar o last_seen_at que ja
+// tinhamos: sem ele, um `done` ja visto voltaria a contar como pendencia.
+func TestSessionStorePartialUpdateKeepsLastSeenAt(t *testing.T) {
+	s := NewSessionStore()
+	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p1", Status: "done", LastActiveAt: 8000, LastSeenAt: 9000},
+	}})
+	s.ApplyMessage(RelayMessage{Type: "agent_update", Agent: &PanePayload{
+		PaneID: "w1:p1", Status: "done",
+	}})
+
+	if got := s.Snapshot()[0].LastSeenAt.UnixMilli(); got != 9000 {
+		t.Fatalf("LastSeenAt = %d, want 9000 (update parcial nao pode apagar)", got)
+	}
+	if att := s.Attention(); att.Total() != 0 {
+		t.Fatalf("attention = %+v, um done ja visto nao deveria contar", att)
 	}
 }
 

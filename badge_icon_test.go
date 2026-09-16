@@ -1,0 +1,177 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"image"
+	"image/png"
+	"math"
+	"testing"
+)
+
+// icoEntry devolve os bytes da entrada de tamanho pedido do ICO gerado, já
+// validando o índice: offset e tamanho têm de caber no arquivo.
+func icoEntry(t *testing.T, data []byte, size int) []byte {
+	t.Helper()
+	if len(data) < 6 {
+		t.Fatalf("ICO curto demais: %d bytes", len(data))
+	}
+	if got := binary.LittleEndian.Uint16(data[2:4]); got != 1 {
+		t.Fatalf("tipo do ICO = %d, want 1 (ícone)", got)
+	}
+	n := int(binary.LittleEndian.Uint16(data[4:6]))
+	if n != len(badgeSizes) {
+		t.Fatalf("entradas do ICO = %d, want %d", n, len(badgeSizes))
+	}
+	for i := 0; i < n; i++ {
+		off := 6 + 16*i
+		if off+16 > len(data) {
+			t.Fatalf("entrada %d fora do arquivo", i)
+		}
+		w := int(data[off])
+		sz := int(binary.LittleEndian.Uint32(data[off+8 : off+12]))
+		imgOff := int(binary.LittleEndian.Uint32(data[off+12 : off+16]))
+		if imgOff+sz > len(data) {
+			t.Fatalf("entrada %d aponta para fora do arquivo (off=%d size=%d total=%d)", i, imgOff, sz, len(data))
+		}
+		if w == size {
+			return data[imgOff : imgOff+sz]
+		}
+	}
+	t.Fatalf("entrada de %dx%d não encontrada no ICO", size, size)
+	return nil
+}
+
+func badgeImage(t *testing.T, att Attention, size int) image.Image {
+	t.Helper()
+	raw := icoEntry(t, badgeICO(att), size)
+	if !bytes.HasPrefix(raw, []byte{0x89, 'P', 'N', 'G'}) {
+		t.Fatalf("entrada de %d não é PNG (é o formato do icon.ico atual, que já funciona)", size)
+	}
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("decodificar PNG do badge: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != size || b.Dy() != size {
+		t.Fatalf("tamanho = %dx%d, want %dx%d", b.Dx(), b.Dy(), size, size)
+	}
+	return img
+}
+
+// TestBadgeICOHasTheSizesTheShellAsksFor: a bandeja pede SM_CXICON (que escala
+// com o DPI) e o LoadImage escolhe a entrada mais próxima -- sem as entradas de
+// tamanho, o Windows reduz/amplia a arte por conta própria.
+func TestBadgeICOHasTheSizesTheShellAsksFor(t *testing.T) {
+	for _, s := range badgeSizes {
+		badgeImage(t, Attention{Blocked: 1}, s)
+	}
+}
+
+// Sem pendência o app não inventa ícone: devolve o iconFile original, byte a
+// byte (zero regressão visual quando não há nada esperando).
+func TestBadgeICOWithoutPendingIsTheOriginalIcon(t *testing.T) {
+	if !bytes.Equal(badgeICO(Attention{}), iconFile) {
+		t.Fatal("sem pendência o badge deveria devolver o ícone original intacto")
+	}
+	if got := overlayPNG(Attention{}); got != nil {
+		t.Fatalf("sem pendência não deveria haver overlay (%d bytes)", len(got))
+	}
+}
+
+// A cor segue o bucket mais urgente: vermelho com bloqueado, laranja com só
+// `done` não visto -- as mesmas cores do dot da janela.
+//
+// O ponto de prova é (9,10): dentro da bolha (d=2.92 de um raio de 4.5) e fora
+// da caixa do glifo, que ocupa x 10..12 em qualquer dígito.
+func TestBadgeColorFollowsWorstBucket(t *testing.T) {
+	if got := pixelHex(badgeImage(t, Attention{Blocked: 1}, 16), 9, 10); got != "ff5e5eff" {
+		t.Fatalf("bolha com blocked = %s, want ff5e5eff (--red)", got)
+	}
+	if got := pixelHex(badgeImage(t, Attention{Unseen: 1}, 16), 9, 10); got != "f4b93cff" {
+		t.Fatalf("bolha com done não visto = %s, want f4b93cff (--orange)", got)
+	}
+}
+
+// O número é desenhado: o centro da bolha tem tinta escura (o '1' da fonte
+// 3x5), e nada fora do círculo é tocado -- o badge é o canto, não um ícone novo.
+func TestBadgeDrawsTheNumberAndTouchesNothingElse(t *testing.T) {
+	img := badgeImage(t, Attention{Blocked: 1}, 16)
+	if got := pixelHex(img, 11, 11); got != "141414ff" {
+		t.Fatalf("centro do glifo = %s, want 141414ff (dígito)", got)
+	}
+
+	base := scaleIcon(mustBaseIcon(t), 16)
+	cx, cy, r := badgeGeom(16)
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			if math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy) <= r {
+				continue // dentro da bolha: é onde o badge desenha
+			}
+			if pixelHex(img, x, y) != pixelHex(base, x, y) {
+				t.Fatalf("pixel (%d,%d) fora da bolha mudou: %s -> %s", x, y, pixelHex(base, x, y), pixelHex(img, x, y))
+			}
+		}
+	}
+}
+
+// 10 ou mais vira "9+": dois glifos, então mais tinta do que um dígito só.
+func TestBadgeTenOrMoreDrawsTwoGlyphs(t *testing.T) {
+	um := inkCount(badgeImage(t, Attention{Blocked: 1}, 16))
+	dois := inkCount(badgeImage(t, Attention{Blocked: 12}, 16))
+	if dois <= um {
+		t.Fatalf("'9+' deveria ter mais tinta que um dígito só (1: %d, 12: %d)", um, dois)
+	}
+}
+
+// O overlay é desenhado POR CIMA do ícone do botão da barra: só a bolha, fundo
+// transparente -- se levasse a arte base, taparia o ícone do app.
+func TestOverlayIsBubbleOnly(t *testing.T) {
+	raw := overlayPNG(Attention{Unseen: 3})
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("decodificar overlay: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 16 || b.Dy() != 16 {
+		t.Fatalf("overlay = %dx%d, want 16x16", b.Dx(), b.Dy())
+	}
+	if _, _, _, a := img.At(1, 1).RGBA(); a != 0 {
+		t.Fatalf("canto do overlay deveria ser transparente, alpha = %d", a)
+	}
+	if got := pixelHex(img, 11, 11); got != "141414ff" {
+		t.Fatalf("centro do overlay = %s, want o dígito", got)
+	}
+	if got := pixelHex(img, 9, 10); got != "f4b93cff" {
+		t.Fatalf("bolha do overlay = %s, want f4b93cff (--orange)", got)
+	}
+}
+
+func mustBaseIcon(t *testing.T) image.Image {
+	t.Helper()
+	img, err := decodeBaseIcon()
+	if err != nil {
+		t.Fatalf("decodificar winres/icon-256.png: %v", err)
+	}
+	return img
+}
+
+func pixelHex(img image.Image, x, y int) string {
+	r, g, b, a := img.At(x, y).RGBA()
+	return hex2(r>>8) + hex2(g>>8) + hex2(b>>8) + hex2(a>>8)
+}
+
+func hex2(v uint32) string {
+	const digits = "0123456789abcdef"
+	return string([]byte{digits[(v>>4)&0xf], digits[v&0xf]})
+}
+
+func inkCount(img image.Image) int {
+	n := 0
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			if pixelHex(img, x, y) == "141414ff" {
+				n++
+			}
+		}
+	}
+	return n
+}

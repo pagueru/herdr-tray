@@ -37,8 +37,8 @@ func TestSessionClientAppliesFirstSnapshot(t *testing.T) {
 		t.Fatal("onChange nao disparou dentro do timeout")
 	}
 
-	if store.PendingCount() != 1 {
-		t.Fatalf("PendingCount() = %d, want 1", store.PendingCount())
+	if got := store.Attention().Blocked; got != 1 {
+		t.Fatalf("Attention().Blocked = %d, want 1", got)
 	}
 }
 

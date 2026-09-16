@@ -16,7 +16,7 @@ App de bandeja do Windows (Go) que inicia e para o relay + túnel do `herdr-remo
 
 ## Janela de sessões
 
-Não é UI nativa: é a web UI que o relay do `herdr-remote` já serve, carregada num WebView2 e adaptada por um override próprio (`web/desktop.css` + `web/desktop.js`, embutidos no binário via `go:embed`). O override redefine `agentCard` da página para render em linha de tabela (Pane/Agent/Status/HH:MM/Título) e injeta uma folha de estilo; nada no repositório do `herdr-remote` é tocado, então `git pull` do upstream nunca conflita. Se o override estourar (upstream mudou um campo ou uma função), ele cai no card original em vez de esvaziar a lista.
+Não é UI nativa: é a web UI que o relay do `herdr-remote` já serve, carregada num WebView2 e adaptada por um override próprio (`web/desktop.css` + `web/desktop.js`, embutidos no binário via `go:embed`). O override redefine `agentCard` da página para render em linha de tabela (Pane/Agent/Status/HH:MM/Título), injeta uma folha de estilo e envolve `render` para alimentar o cronômetro de status; nada no repositório do `herdr-remote` é tocado, então `git pull` do upstream nunca conflita. Se o override estourar (upstream mudou um campo ou uma função), ele cai no card original em vez de esvaziar a lista.
 
 ### Colunas
 
@@ -32,6 +32,7 @@ As colunas são DADOS, não markup: `web/columns.js` tem um descritor por coluna
 - O modelo é testado por `web/columns.test.mjs` (node), e o `go test` roda essa suíte via `TestColumnsJS` — não deixe o arquivo de teste Go com nome terminando em `_js_test.go`: `js` é um GOOS válido e o Go ignora o arquivo silenciosamente no Windows.
 
 - As colunas são Pane, harness, status, HORA da última mudança de status e QUANTO TEMPO nesse status (`agora`, `12m`, `3h05`, `2d`), derivado de `last_active_at`. A duração é atualizada por um ticker de 15s que reescreve só o texto das células, nunca chamando `render()` — re-renderizar a lista jogaria fora a seleção e o estado aberto/fechado da seção Recent.
+- **`done` → `idle` não reinicia o cronômetro.** O relay carimba `active_at` em QUALQUER mudança de status, então abrir a sessão (o Herdr marca a tab como vista e rebaixa `done` para `idle`) zerava o Tempo no instante em que ele passava a importar. O override guarda por pane o instante do `done` e devolve ele enquanto o status for `idle` (`track`/`anchoredTs` em `web/columns.js`, alimentados pelo wrap de `render` em `web/desktop.js`), e o MESMO instante vale para Tempo e Hora. Qualquer outra transição (working, blocked, um `done` novo) reancora. O mapa persiste em `localStorage` (`herdr_dsk_carry`), podado por pane ausente do snapshot e por idade máxima de 48h, para sobreviver a fechar e reabrir a janela.
 - `Ctrl+Shift+D` ou o botão no header alterna entre o layout de desktop e o original. A escolha fica no `localStorage` da página (`herdr_dsk_mode`).
 
 ### Barra de título própria
@@ -50,6 +51,15 @@ A barra de título nativa é removida e o header que a página já desenha passa
 - `HERDR_TRAY_DEBUG=1` abre a janela com o devtools do WebView2 — o caminho para inspecionar o override sem Chrome externo.
 - Mexer no CSS/JS exige rebuild: os arquivos são embutidos no exe, não lidos do disco.
 - Perfil do WebView2 em `%LOCALAPPDATA%\herdr-tray\webview` (é o que faz o `localStorage` sobreviver entre aberturas).
+
+## Badge de pendências
+
+Quantos agentes estão esperando o operador — `blocked` mais `done` que ninguém abriu ainda (as seções *Needs you* e *Ready · unseen* da janela) — aparece em dois lugares, com a cor do bucket mais urgente: vermelho (`--red`) se há bloqueado, laranja (`--orange`) se só há `done` não visto. Tooltip ganha o detalhe (`2 bloqueado(s) · 1 concluído(s) sem ver`).
+
+- **Ícone da bandeja.** O Windows não tem badge nativo na bandeja, então o número é DESENHADO: `badge_icon.go` reduz a arte de `winres/icon-256.png`, desenha a bolha no canto inferior direito com uma fonte 3x5 na mão e serializa um ICO com entradas PNG em 16/20/24/32/48 (a bandeja pede a métrica de sistema, que escala com o DPI). Sem pendência, o ícone é o `iconFile` original, byte a byte. Acima de 9 vira `9+`, o que limita as variantes a 11 e o churn de arquivo temporário do systray. O ícone só é reescrito quando o par `(total, cor)` muda, no tique de 5s.
+- **Botão da janela na barra de tarefas.** Overlay via `ITaskbarList3::SetOverlayIcon` (interface e CLSID vindos do `tailscale/win` — um vtable próprio com o IID escrito de memória deu `E_NOINTERFACE` em produção), aplicado pelo processo do TRAY no HWND da janela, que vive em outro processo. Cross-process **funciona** (medido ao vivo em 2026-09-16: o botão desenha a bolha mesmo o HWND sendo de outro processo), apesar de não ser documentado. Só a bolha é desenhada (o overlay vai por cima do ícone do botão). Reaplica quando a contagem muda, quando a janela é reaberta e quando o Explorer reinicia (o PID dele entra na chave — a mensagem `TaskbarButtonCreated` vai para o HWND da janela, então o tray nunca a recebe). O `HICON` é destruído logo após a chamada (a Shell copia o ícone); falha não entra no cache, então o tique seguinte tenta de novo (o HWND existe ~200ms antes de a janela estar pronta).
+- **Limite de legibilidade:** o overlay tem 16x16 e o ícone da bandeja, 16px em DPI 100% — um dígito lê bem, `9+` fica apertado. E o ícone pode estar no flyout de overflow da bandeja do Windows 11: aí o badge sai de vista (o tooltip continua certo).
+- **Ver o desenho sem deployar:** `BADGE_PREVIEW_DIR=<dir> go test -run TestDumpBadgePreview` gera um PNG ampliado dos badges (1..9+, laranja e vermelho) sobre barra escura, clara e azul; `BADGE_PREVIEW_ZOOM` muda o zoom.
 
 ## Configuração
 
