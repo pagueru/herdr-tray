@@ -135,6 +135,15 @@ func badgeGeom(s int) (cx, cy, r float64) {
 	return float64(s) - r, float64(s) - r, r
 }
 
+// appIconSizes são os tamanhos do ícone do EXE (botão da barra, Alt+Tab, atalho
+// do Menu Iniciar, Explorer) — a mesma lista que o antigo icon.ico trazia.
+//
+// Mais entradas que o ícone da bandeja de propósito: com UMA entrada (o PNG
+// grande), quem escala para 16/32px é o shell, e a borda do círculo sai em
+// degraus duros. Pré-renderizado aqui, com o mesmo box filter da bandeja, cada
+// tamanho já sai com a borda suavizada.
+var appIconSizes = []int{16, 20, 24, 32, 40, 48, 64, 96, 128, 256}
+
 // badgeRadius é o raio da bolha no tamanho de referência: 11px de diâmetro no
 // ícone de 16px (era 9px com anel). Maior deixa o dígito legível e é o que faz o
 // badge da bandeja e o overlay da barra parecerem a mesma coisa -- o ancoramento
@@ -277,6 +286,23 @@ func badgeICO(att Attention) []byte {
 		return nil
 	}
 	return encodeICO(entries)
+}
+
+// appIconPNG devolve a arte base (recortada) reduzida para um tamanho, em PNG.
+// É o que o gerador de ícone do exe escreve em winres/sizes/ (ver
+// badge_tools_test.go): uma imagem POR tamanho, porque o go-winres usa as
+// dimensões de cada imagem como um quadro do ícone e NÃO reescala -- quem
+// reescalasse sozinho seria o shell, e aí a borda sai serrilhada.
+func appIconPNG(size int) []byte {
+	base, err := decodeBaseIcon()
+	if err != nil {
+		return nil
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, scaleIcon(base, size)); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 // overlayPNG é o overlay do botão da janela na barra de tarefas: SÓ a bolha,

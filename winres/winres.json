@@ -2,7 +2,16 @@
   "RT_GROUP_ICON": {
     "APP": {
       "0000": [
-        "icon-256.png"
+        "sizes/icon-16.png",
+        "sizes/icon-20.png",
+        "sizes/icon-24.png",
+        "sizes/icon-32.png",
+        "sizes/icon-40.png",
+        "sizes/icon-48.png",
+        "sizes/icon-64.png",
+        "sizes/icon-96.png",
+        "sizes/icon-128.png",
+        "sizes/icon-256.png"
       ]
     }
   },

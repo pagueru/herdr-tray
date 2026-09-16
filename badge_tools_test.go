@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -12,6 +13,9 @@ import (
 	"testing"
 )
 
+// Ferramentas locais de ícone (não fazem parte do gate): o preview do badge e a
+// escrita do ícone do exe. Ambas rodam só com a variável de ambiente definida.
+//
 // Ferramenta local de olho: dumpa o badge ampliado (nearest) sobre fundo
 // escuro, claro e cor de barra de tarefas, para julgar legibilidade em 16px.
 // Zoom em BADGE_PREVIEW_ZOOM (default 8) e destino em BADGE_PREVIEW_DIR.
@@ -82,4 +86,35 @@ func TestDumpBadgePreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("preview: %s", f.Name())
+}
+
+// TestWriteAppIconSizes escreve um PNG por tamanho em winres/sizes/, que o
+// winres.json lista como os quadros do RT_GROUP_ICON. Rodar sempre que a arte
+// base (winres/icon-256.png) ou a lista de tamanhos mudar:
+//
+//	APP_ICON_DIR=winres/sizes go test -run TestWriteAppIconSizes
+//	go-winres make --out resource.syso --no-suffix --arch amd64
+//
+// Sem os tamanhos pré-renderizados, o grupo do ícone fica com UMA entrada (o PNG
+// grande) e quem escala para 16/32px é o shell -- a borda do círculo sai
+// serrilhada, foi o que se viu ao vivo em 2026-09-16.
+func TestWriteAppIconSizes(t *testing.T) {
+	dir := os.Getenv("APP_ICON_DIR")
+	if dir == "" {
+		t.Skip("APP_ICON_DIR nao definido")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range appIconSizes {
+		png := appIconPNG(size)
+		if len(png) == 0 {
+			t.Fatalf("appIconPNG(%d) vazio", size)
+		}
+		caminho := filepath.Join(dir, fmt.Sprintf("icon-%d.png", size))
+		if err := os.WriteFile(caminho, png, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("escrito %s (%d bytes)", caminho, len(png))
+	}
 }

@@ -56,7 +56,7 @@ A barra de título nativa é removida e o header que a página já desenha passa
 
 Quantos agentes estão esperando o operador — `blocked` mais `done` que ninguém abriu ainda (as seções *Needs you* e *Ready · unseen* da janela) — aparece em dois lugares, em **vermelho `#B20101` com o número branco**, sem contorno. A cor não distingue mais bloqueado de concluído-sem-visto (escolha do operador em 2026-09-16): quem distingue é o dot da janela e o texto dos tooltips (`2 bloqueado(s) · 1 concluído(s) sem ver`).
 
-- **Ícone da bandeja.** O Windows não tem badge nativo na bandeja, então o número é DESENHADO: `badge_icon.go` reduz a arte de `winres/icon-256.png`, desenha a bolha no canto inferior direito (11px de diâmetro no ícone de 16px, sem contorno) com uma fonte 3x5 na mão; a arte base é recortada na caixa do canal alfa (`trimTransparent`), porque o PNG traz margem transparente que na bandeja vira quase 1px de cada lado e serializa um ICO com entradas PNG em 16/20/24/32/48 (a bandeja pede a métrica de sistema, que escala com o DPI). Sem pendência é a MESMA arte sem a bolha (mesmo caminho de código): o ícone não muda de tamanho quando o primeiro pendente chega. Não existe mais `icon.ico` — o ícone da bandeja é gerado por `badgeICO` nos dois estados, e o do exe (barra, Alt+Tab, atalho) vem do `resource.syso`, regerado a partir da mesma arte recortada. Acima de 9 vira `9+`, o que limita as variantes a 11 e o churn de arquivo temporário do systray. O ícone só é reescrito quando o par `(total, cor)` muda, no tique de 5s.
+- **Ícone da bandeja.** O Windows não tem badge nativo na bandeja, então o número é DESENHADO: `badge_icon.go` reduz a arte de `winres/icon-256.png` com um box filter próprio (o mesmo que gera os quadros do ícone do exe), desenha a bolha no canto inferior direito (11px de diâmetro no ícone de 16px, sem contorno) com uma fonte 3x5 na mão; a arte base é recortada na caixa do canal alfa (`trimTransparent`), porque o PNG traz margem transparente que na bandeja vira quase 1px de cada lado e serializa um ICO com entradas PNG em 16/20/24/32/48 (a bandeja pede a métrica de sistema, que escala com o DPI). Sem pendência é a MESMA arte sem a bolha (mesmo caminho de código): o ícone não muda de tamanho quando o primeiro pendente chega. Não existe mais `icon.ico` — o ícone da bandeja é gerado por `badgeICO` nos dois estados, e o do exe (barra, Alt+Tab, atalho) vem do `resource.syso`, regerado a partir da mesma arte recortada. Acima de 9 vira `9+`, o que limita as variantes a 11 e o churn de arquivo temporário do systray. O ícone só é reescrito quando o par `(total, cor)` muda, no tique de 5s.
 - **Botão da janela na barra de tarefas.** Overlay via `ITaskbarList3::SetOverlayIcon` (interface e CLSID vindos do `tailscale/win` — um vtable próprio com o IID escrito de memória deu `E_NOINTERFACE` em produção), aplicado pelo processo do TRAY no HWND da janela, que vive em outro processo. Cross-process **funciona** (medido ao vivo em 2026-09-16: o botão desenha a bolha mesmo o HWND sendo de outro processo), apesar de não ser documentado. Só a bolha é desenhada (o overlay vai por cima do ícone do botão). Reaplica quando a contagem muda, quando a janela é reaberta e quando o Explorer reinicia (o PID dele entra na chave — a mensagem `TaskbarButtonCreated` vai para o HWND da janela, então o tray nunca a recebe). O `HICON` é destruído logo após a chamada (a Shell copia o ícone); falha não entra no cache, então o tique seguinte tenta de novo (o HWND existe ~200ms antes de a janela estar pronta).
 - **Tooltip nativo do botão (texto por extenso).** `ITaskbarList3::SetThumbnailTooltip` escreve o hover do botão da barra: `herdr — sessões · 1 bloqueado(s) · 3 concluído(s) sem ver`. É o caminho nativo de TEXTO da barra e resolve o limite do badge desenhado (que só lê bem até 9). Sem pendência, o texto volta a ser só o título da janela. Mesma função (`attentionDetail`) alimenta este tooltip e o da bandeja, para não divergirem.
 - **Pisca na chegada de um bloqueio** (`FlashWindowEx`, `FLASHW_ALL|FLASHW_TIMERNOFG`): o overlay mostra o número, o pisca faz olhar, e ele para sozinho quando a janela vem para a frente. Dispara na CHEGADA de um `blocked` novo — não no boot (o que já estava bloqueado não é novidade), não a cada tique, e não quando um bloqueio apenas troca por outro (`blockedTracker` compara ids, não o número). Sem janela aberta não há botão para piscar.
@@ -84,14 +84,26 @@ Clicar em "Mostrar sessões" com a janela já aberta não a traz para frente —
 
 ## Build
 
-### Regenerar o manifest (só ao mudar `winres/winres.json` ou o ícone)
+### Regenerar o manifest e o ícone do exe
+
+O ícone do exe (botão da barra, Alt+Tab, atalho do Menu Iniciar, Explorer) é um grupo de
+**10 quadros pré-renderizados**, um por tamanho — `winres/sizes/icon-<n>.png`, listados no
+`winres/winres.json`. O go-winres usa as dimensões de cada PNG como o quadro daquele tamanho e
+**não reescala**; se o grupo tiver uma entrada só (o PNG grande), quem escala para 16/32px é o
+shell, e a borda do círculo sai serrilhada (visto ao vivo em 2026-09-16).
 
 ```bash
+# 1. quadros, a partir de winres/icon-256.png (arte base, recortada)
+APP_ICON_DIR=winres/sizes go test -run TestWriteAppIconSizes
+# 2. resources (ícone + manifest + versão)
 go install github.com/tc-hib/go-winres@latest
 "$(go env GOPATH)/bin/go-winres.exe" make --out resource.syso --no-suffix --arch amd64
 ```
 
-`resource.syso` é versionado — regenerar só quando `winres/` mudar.
+Rodar os dois passos sempre que `winres/icon-256.png` ou a lista de tamanhos mudar; `resource.syso`
+e `winres/sizes/` são versionados. Conferir o resultado pelo caminho do shell, não pelo build:
+`PrivateExtractIcons` no exe (32px) tem de sair com a borda suavizada — e igual à do ícone da
+bandeja, que é gerado pelo mesmo `scaleIcon`.
 
 ```bash
 go build -ldflags="-H=windowsgui" -o herdr-tray.exe .
