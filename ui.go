@@ -35,7 +35,7 @@ type opDone struct {
 // existe — nunca antes de systray.Run(), que é o que deixava o ícone
 // sumido da bandeja por até 49s no boot.
 func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool, sessions *sessionsUI) {
-	systray.SetIcon(iconFile)
+	systray.SetIcon(badgeICO(Attention{}))
 	systray.SetTitle("herdr-remote")
 
 	mStart := systray.AddMenuItem("Iniciar relay + túnel", "Sobe o relay e o túnel do herdr-remote")

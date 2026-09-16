@@ -18,8 +18,8 @@ import (
 // número sai de uma fonte 3x5 na mão (cabe em 16x16, e duas casas também) e a
 // arte base vem do PNG que já versionamos em winres/.
 //
-// O ICO gerado usa entradas PNG, o mesmo formato do icon.ico atual do app (10
-// entradas PNG, 16..256, medido) -- que o LoadImage aceita. O `9+` limita as
+// O ICO gerado usa entradas PNG, o mesmo formato que o icon.ico do app tinha
+// (10 entradas PNG, 16..256, medido) -- que o LoadImage aceita. O `9+` limita as
 // variantes a 11, então o churn de arquivo temporário do systray (um por
 // conteúdo distinto, cache por md5) não cresce com o número de pendências.
 
@@ -36,10 +36,10 @@ var badgeSizes = []int{16, 20, 24, 32, 48}
 const badgeSize = 16
 
 var (
-	// Vermelho com dígito BRANCO (escolha do operador em 2026-09-16). O vermelho
-	// é o `--red` do tema escuro da janela; o branco lê sobre ele porque a bolha
-	// é pequena e o contraste vem da área cheia.
-	badgeRed   = color.NRGBA{0xff, 0x5e, 0x5e, 0xff}
+	// Fundo #B20101 com dígito BRANCO (escolha do operador em 2026-09-16,ajustada
+	// no mesmo dia): o vermelho escuro aguenta branco por cima e não compete com
+	// o verde da arte.
+	badgeRed   = color.NRGBA{0xB2, 0x01, 0x01, 0xff}
 	badgeDigit = color.NRGBA{0xff, 0xff, 0xff, 0xff}
 )
 
@@ -67,13 +67,59 @@ var (
 	baseIconErr  error
 )
 
-// decodeBaseIcon decodifica a arte base uma vez (o badge é redesenhado a cada
-// mudança de contagem, e o PNG é 256x256).
+// decodeBaseIcon decodifica a arte base uma vez e a recorta na caixa do canal
+// alfa. O recorte é o único jeito de o ícone ficar maior na bandeja: o TAMANHO do
+// slot é do shell (16px em DPI 100%, SM_CXICON acima), mas os 12px de margem
+// transparente que o PNG de 256 traz em cada lado viram ~0,75px por lado nos
+// 16px -- e o ícone passa a ocupar o slot inteiro em vez de 90% dele.
 func decodeBaseIcon() (image.Image, error) {
 	baseIconOnce.Do(func() {
-		baseIconImg, baseIconErr = png.Decode(bytes.NewReader(iconPNG))
+		img, err := png.Decode(bytes.NewReader(iconPNG))
+		if err != nil {
+			baseIconErr = err
+			return
+		}
+		baseIconImg = trimTransparent(img)
 	})
 	return baseIconImg, baseIconErr
+}
+
+// trimTransparent devolve a arte sem a margem transparente (alfa <= 8/255).
+// Arte sem nenhum pixel visível, ou imagem que não saiba se recortar, voltam
+// inteiras: recorte é enfeite, não pode ser o motivo de não haver ícone.
+func trimTransparent(src image.Image) image.Image {
+	b := src.Bounds()
+	minX, minY, maxX, maxY := b.Max.X, b.Max.Y, b.Min.X-1, b.Min.Y-1
+	const limite = 8 << 8 // alfa 8/255 na escala 0..65535 do RGBA()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if _, _, _, a := src.At(x, y).RGBA(); a <= limite {
+				continue
+			}
+			if x < minX {
+				minX = x
+			}
+			if y < minY {
+				minY = y
+			}
+			if x > maxX {
+				maxX = x
+			}
+			if y > maxY {
+				maxY = y
+			}
+		}
+	}
+	if maxX < minX || maxY < minY {
+		return src
+	}
+	sub, ok := src.(interface {
+		SubImage(image.Rectangle) image.Image
+	})
+	if !ok {
+		return src
+	}
+	return sub.SubImage(image.Rect(minX, minY, maxX+1, maxY+1))
 }
 
 // badgeGeom devolve centro e raio da bolha para um ícone de lado `s`.
@@ -206,20 +252,21 @@ func scaleIcon(src image.Image, size int) *image.NRGBA {
 }
 
 // badgeICO é o ícone da bandeja: a arte base com a bolha no canto. Sem
-// pendência devolve o iconFile original, byte a byte.
+// pendência é a MESMA arte sem a bolha -- mesmo caminho de código, para o ícone
+// não pular de tamanho quando o primeiro pendente chega (e para o aumento da
+// arte, recortada na fonte, valer nos dois estados).
 func badgeICO(att Attention) []byte {
-	if att.Total() <= 0 {
-		return iconFile
-	}
 	base, err := decodeBaseIcon()
 	if err != nil {
-		return iconFile // sem a arte base, o ícone original é melhor que nada
+		return nil // sem a arte base não há ícone: o systray mantém o anterior
 	}
 	type entry = icoEntryData
 	entries := make([]entry, 0, len(badgeSizes))
 	for _, s := range badgeSizes {
 		img := scaleIcon(base, s)
-		drawBubble(img, att.Total())
+		if att.Total() > 0 {
+			drawBubble(img, att.Total())
+		}
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, img); err != nil {
 			continue
@@ -227,7 +274,7 @@ func badgeICO(att Attention) []byte {
 		entries = append(entries, entry{buf.Bytes(), s})
 	}
 	if len(entries) == 0 {
-		return iconFile
+		return nil
 	}
 	return encodeICO(entries)
 }
@@ -261,7 +308,7 @@ type icoEntryData struct {
 }
 
 // encodeICO monta o arquivo ICO: ICONDIR + N entradas + os dados de cada uma
-// (aqui, PNG inteiro, como o icon.ico do projeto).
+// (aqui, PNG inteiro, o formato que o LoadImage aceita).
 func encodeICO(entries []icoEntryData) []byte {
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.LittleEndian, uint16(0)) // reservado

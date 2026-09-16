@@ -44,9 +44,14 @@ func icoEntry(t *testing.T, data []byte, size int) []byte {
 
 func badgeImage(t *testing.T, att Attention, size int) image.Image {
 	t.Helper()
-	raw := icoEntry(t, badgeICO(att), size)
+	return badgeImageFrom(t, badgeICO(att), size)
+}
+
+func badgeImageFrom(t *testing.T, ico []byte, size int) image.Image {
+	t.Helper()
+	raw := icoEntry(t, ico, size)
 	if !bytes.HasPrefix(raw, []byte{0x89, 'P', 'N', 'G'}) {
-		t.Fatalf("entrada de %d não é PNG (é o formato do icon.ico atual, que já funciona)", size)
+		t.Fatalf("entrada de %d não é PNG (é o formato que o LoadImage aceita)", size)
 	}
 	img, err := png.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -67,11 +72,23 @@ func TestBadgeICOHasTheSizesTheShellAsksFor(t *testing.T) {
 	}
 }
 
-// Sem pendência o app não inventa ícone: devolve o iconFile original, byte a
-// byte (zero regressão visual quando não há nada esperando).
-func TestBadgeICOWithoutPendingIsTheOriginalIcon(t *testing.T) {
-	if !bytes.Equal(badgeICO(Attention{}), iconFile) {
-		t.Fatal("sem pendência o badge deveria devolver o ícone original intacto")
+// Sem pendência o ícone é a mesma arte, sem bolha -- e sem NENHUM pixel da cor
+// da bolha. Mesmo caminho de código, então o ícone não muda de tamanho quando o
+// primeiro pendente chega.
+func TestBadgeICOSemPendenciaNaoTemBolha(t *testing.T) {
+	ico := badgeICO(Attention{})
+	if len(ico) == 0 {
+		t.Fatal("sem pendência ainda tem de haver ícone")
+	}
+	for _, s := range badgeSizes {
+		img := badgeImageFrom(t, ico, s)
+		for y := 0; y < s; y++ {
+			for x := 0; x < s; x++ {
+				if pixelHex(img, x, y) == "b20101ff" {
+					t.Fatalf("arte sem pendência tem pixel da bolha em (%d,%d)", x, y)
+				}
+			}
+		}
 	}
 	if got := overlayPNG(Attention{}); got != nil {
 		t.Fatalf("sem pendência não deveria haver overlay (%d bytes)", len(got))
@@ -93,8 +110,8 @@ func TestBadgeUsaVermelhoComDigitoBranco(t *testing.T) {
 		{"done não visto", Attention{Unseen: 1}},
 	} {
 		img := badgeImage(t, caso.att, 16)
-		if got := pixelHex(img, 13, 13); got != "ff5e5eff" {
-			t.Errorf("%s: fundo da bolha = %s, want ff5e5eff (--red)", caso.nome, got)
+		if got := pixelHex(img, 13, 13); got != "b20101ff" {
+			t.Errorf("%s: fundo da bolha = %s, want b20101ff", caso.nome, got)
 		}
 		if got := pixelHex(img, 10, 10); got != "ffffffff" {
 			t.Errorf("%s: dígito = %s, want ffffffff (branco)", caso.nome, got)
@@ -150,8 +167,8 @@ func TestOverlayIsBubbleOnly(t *testing.T) {
 	if got := pixelHex(img, 10, 10); got != "ffffffff" {
 		t.Fatalf("centro do overlay = %s, want o dígito branco", got)
 	}
-	if got := pixelHex(img, 13, 13); got != "ff5e5eff" {
-		t.Fatalf("bolha do overlay = %s, want ff5e5eff (--red)", got)
+	if got := pixelHex(img, 13, 13); got != "b20101ff" {
+		t.Fatalf("bolha do overlay = %s, want b20101ff", got)
 	}
 }
 

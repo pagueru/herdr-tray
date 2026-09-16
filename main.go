@@ -11,9 +11,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-//go:embed icon.ico
-var iconFile []byte
-
 var instanceHandle windows.Handle
 
 // sessionsUI agrupa o que o tray precisa saber sobre sessões: o store que
