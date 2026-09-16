@@ -15,19 +15,23 @@ import { dirname, join } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(join(here, 'columns.js'), 'utf8');
 
-/** Carrega columns.js num ambiente limpo e devolve o window.__DSK_COLS dele. */
-function load(stored = null) {
-  const store = new Map();
-  if (stored) store.set('herdr_dsk_cols', JSON.stringify(stored));
+/** Carrega columns.js num ambiente limpo e devolve o window.__DSK_COLS dele.
+ *
+ * `store` permite reaproveitar o mesmo localStorage entre duas cargas -- e o
+ * que simula fechar e reabrir a janela sem perder o que ficou persistido.
+ */
+function load(stored = null, store = null) {
+  const ls = store || new Map();
+  if (stored) ls.set('herdr_dsk_cols', JSON.stringify(stored));
   const localStorage = {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => store.set(k, String(v)),
-    removeItem: (k) => store.delete(k),
+    getItem: (k) => (ls.has(k) ? ls.get(k) : null),
+    setItem: (k, v) => ls.set(k, String(v)),
+    removeItem: (k) => ls.delete(k),
   };
   const window = {};
   // eslint-disable-next-line no-new-func
   new Function('window', 'localStorage', source)(window, localStorage);
-  return { cols: window.__DSK_COLS, store };
+  return { cols: window.__DSK_COLS, store: ls };
 }
 
 const tests = [];
@@ -142,6 +146,134 @@ test('helpers de tempo: since e compacto e de largura estavel', () => {
   assert.equal(since((agora - 50 * 3600000) / 1000), '2d');
   // Milissegundos também: o relay manda nos dois formatos.
   assert.equal(since(agora - 12 * 60000), '12m');
+});
+
+// ---- Cronometro: o `done` sobrevive ao `idle` ------------------------------
+//
+// O relay carimba `active_at` em qualquer mudanca de status, entao abrir a
+// sessao (`done -> idle`) reiniciava o Tempo. O modelo guarda a ancora do
+// `done` e devolve ela enquanto o status for `idle`.
+// Ancoras em tempo real (3h atras), nao num instante fixo: o carry tem guarda
+// de idade, e uma constante de outro ano seria podada com razao.
+const T0 = Date.now() - 3 * 3600 * 1000;
+const MIN = 60_000;
+
+const ag = (status, ts, id = 'w1:p1', host = 'local') => ({
+  pane_id: id,
+  host,
+  status,
+  last_active_at: ts,
+});
+
+test('done -> idle mantem o cronometro do done', () => {
+  const { cols } = load();
+  cols.track([ag('done', T0)]);
+  assert.equal(cols.helpers.anchoredTs(ag('done', T0)), T0);
+  const idle = ag('idle', T0 + 5 * MIN);
+  cols.track([idle]);
+  assert.equal(cols.helpers.anchoredTs(idle), T0, 'idle nao pode reancorar');
+  // Snapshot repetido sem novidade: a ancora tem de sobreviver a repeticao.
+  cols.track([idle]);
+  assert.equal(cols.helpers.anchoredTs(idle), T0);
+});
+
+test('working reancora: o cronometro volta a contar do zero', () => {
+  const { cols } = load();
+  cols.track([ag('done', T0)]);
+  cols.track([ag('idle', T0 + MIN)]);
+  const working = ag('working', T0 + 10 * MIN);
+  cols.track([working]);
+  assert.equal(cols.helpers.anchoredTs(working), T0 + 10 * MIN);
+});
+
+test('idle -> done ancoram num done novo', () => {
+  const { cols } = load();
+  cols.track([ag('done', T0)]);
+  cols.track([ag('idle', T0 + MIN)]);
+  const done2 = ag('done', T0 + 30 * MIN);
+  cols.track([done2]);
+  assert.equal(cols.helpers.anchoredTs(done2), T0 + 30 * MIN);
+});
+
+test('blocked nao carrega: e transicao de verdade', () => {
+  const { cols } = load();
+  cols.track([ag('done', T0)]);
+  const blocked = ag('blocked', T0 + 2 * MIN);
+  cols.track([blocked]);
+  assert.equal(cols.helpers.anchoredTs(blocked), T0 + 2 * MIN);
+});
+
+test('carry sobrevive a fechar e reabrir a janela', () => {
+  const store = new Map();
+  const a = load(null, store);
+  a.cols.track([ag('done', T0)]);
+  a.cols.track([ag('idle', T0 + 5 * MIN)]);
+  assert.ok(store.get('herdr_dsk_carry'), 'carry deve ter sido persistido');
+  // Instancia nova sobre o mesmo storage: e o que acontece ao reabrir.
+  const b = load(null, store);
+  const idle = ag('idle', T0 + 90 * MIN);
+  b.cols.track([idle]);
+  assert.equal(b.cols.helpers.anchoredTs(idle), T0);
+});
+
+test('snapshot vazio nao apaga o carry persistido (boot da janela)', () => {
+  const store = new Map();
+  const a = load(null, store);
+  a.cols.track([ag('done', T0)]);
+  const b = load(null, store);
+  b.cols.track([]); // render antes do primeiro snapshot
+  const idle = ag('idle', T0 + MIN);
+  b.cols.track([idle]);
+  assert.equal(b.cols.helpers.anchoredTs(idle), T0);
+});
+
+test('pane fora do snapshot e podado', () => {
+  const store = new Map();
+  const { cols } = load(null, store);
+  cols.track([ag('done', T0, 'p1'), ag('done', T0, 'p2')]);
+  cols.track([ag('idle', T0 + MIN, 'p2')]);
+  const chaves = Object.keys(JSON.parse(store.get('herdr_dsk_carry')));
+  assert.ok(!chaves.some((k) => k.endsWith('|p1')), 'pane ausente do snapshot nao pode ficar no storage');
+  assert.ok(chaves.some((k) => k.endsWith('|p2')));
+});
+
+test('a mesma sigla de pane em dois hosts nao compartilha ancora', () => {
+  const { cols } = load();
+  cols.track([ag('done', T0, 'w1:p1', 'local'), ag('done', T0 + MIN, 'w1:p1', 'remoto')]);
+  const local = ag('idle', T0 + 5 * MIN, 'w1:p1', 'local');
+  cols.track([local, ag('idle', T0 + 5 * MIN, 'w1:p1', 'remoto')]);
+  assert.equal(cols.helpers.anchoredTs(local), T0, 'host local mantem a ancora dele');
+  const remoto = ag('idle', T0 + 5 * MIN, 'w1:p1', 'remoto');
+  assert.equal(cols.helpers.anchoredTs(remoto), T0 + MIN, 'remoto mantem a ancora dele');
+});
+
+test('ancora velha demais nao carrega (id de pane reusado)', () => {
+  const velho = T0 - 72 * 3600 * 1000;
+  const store = new Map([['herdr_dsk_carry', JSON.stringify({ 'w1:p1': { s: 'done', t: velho } })]]);
+  const { cols } = load(null, store);
+  const idle = ag('idle', T0);
+  cols.track([idle]);
+  assert.equal(cols.helpers.anchoredTs(idle), T0);
+});
+
+test('carry corrompido no storage nao derruba o modelo', () => {
+  const store = new Map([['herdr_dsk_carry', '{isso nao e json']]);
+  const { cols } = load(null, store);
+  const idle = ag('idle', T0);
+  cols.track([idle]);
+  assert.equal(cols.helpers.anchoredTs(idle), T0);
+  assert.ok(store.get('herdr_dsk_carry').startsWith('{'));
+});
+
+test('colunas Hora e Tempo usam o instante do done', () => {
+  const { cols } = load();
+  cols.track([ag('done', T0)]);
+  const idle = ag('idle', T0 + 12 * MIN);
+  cols.track([idle]);
+  const cell = (key) => cols.DEFS.find((d) => d.key === key).cell(idle, { color: 'var(--muted)' });
+  assert.ok(cell('since').includes(cols.helpers.since(T0)), 'Tempo deve contar do done');
+  assert.ok(cell('since').includes(`data-since="${T0}"`), 'o ticker le o data-since da celula');
+  assert.ok(cell('time').includes(cols.helpers.hhmm(T0)), 'Hora deve ser a do done');
 });
 
 let falhas = 0;

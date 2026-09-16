@@ -397,6 +397,58 @@
     apply(saved !== '0');
   };
 
+  // ---- Carry do cronometro (`done` -> `idle`) -------------------------------
+  //
+  // O modelo de colunas guarda o instante do `done` e devolve ele enquanto o
+  // status for `idle` (ver o bloco do cronometro em `columns.js`). Aqui so
+  // alimentamos o modelo com o snapshot INTEIRO: registrar dentro da celula
+  // amarraria a ancora as colunas visiveis (com Tempo e Hora ocultas, nenhum
+  // pane seria registrado), e registrar dentro do installLayout amarraria a
+  // instalacao ao modo de layout, quando o carry so precisa de `render` e do
+  // snapshot -- este e o unico bloco do override que vale nos dois modos.
+  //
+  // O wrap e do `render` do autor: toda chegada de snapshot passa por ele
+  // (`agents = msg.agents...` e depois `render()`, em state/diff), inclusive o
+  // early return por selecao de texto, porque o track roda ANTES do original.
+  // Guardar a original e cair nela mantem a regra do override (ADR-014): um
+  // render redesenhado pelo upstream nao pode virar tela vazia.
+  const installCarry = () => {
+    if (window.__dskCarry) return;
+    window.__dskCarry = true;
+
+    const COLS = window.__DSK_COLS;
+    const origRender = window.render;
+    window.render = function () {
+      try {
+        COLS.track(agents);
+      } catch (e) {
+        // Cronometro e cosmetico: nunca pode derrubar o render da lista.
+        if (typeof window.winLog === 'function') window.winLog('carry: ' + e.message);
+      }
+      return origRender.apply(this, arguments);
+    };
+
+    // Um snapshot que chegou antes do wrap (o WS nao espera o override subir)
+    // nao pode ficar sem ancora.
+    try {
+      COLS.track(agents);
+    } catch (e) {
+      // idem
+    }
+  };
+
+  // `agents` e `let` de state.js: binding de ESCOPO de script, nao propriedade
+  // de window -- acesso por identificador nu dentro de try/catch. `typeof` so
+  // nao basta: antes de state.js rodar o acesso lanca ReferenceError (TDZ).
+  const carryReady = () => {
+    if (typeof window.render !== 'function') return false;
+    try {
+      return Array.isArray(agents);
+    } catch (e) {
+      return false;
+    }
+  };
+
   // ---- Desligar Web Push no desktop -----------------------------------------
   //
   // O toast que soa nao vem de codigo de audio explicito -- nao ha
@@ -456,6 +508,7 @@
 
   waitFor(chromeReady, installChrome, 'chrome');
   waitFor(layoutReady, installLayout, 'layout');
+  waitFor(carryReady, installCarry, 'carry');
 
   // Sem precondicao de DOM: getRegistration() funciona desde o primeiro
   // tick, nao depende de push.js ter rodado.

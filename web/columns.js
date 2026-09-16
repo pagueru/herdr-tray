@@ -36,6 +36,105 @@
     return `${Math.floor(hours / 24)}d`;
   };
 
+  // ---- Cronometro: o `done` sobrevive ao `idle` -----------------------------
+  //
+  // `done -> idle` NAO e o agente voltando a trabalhar: e o operador finalmente
+  // olhando. O Herdr so marca a tab como vista quando ela e focada, e so entao
+  // rebaixa `done` para `idle`; o relay, porem, carimba `active_at` em QUALQUER
+  // mudanca de status (`activity_note_statuses` em `herdr_relay.py`), entao a
+  // coluna Tempo reiniciava no instante exato em que a sessao era aberta --
+  // justamente quando o numero importa.
+  //
+  // Aqui fica so o que o relay nao guarda: por pane, o status que ancorou o
+  // cronometro e o instante daquela ancoragem. Enquanto a ancora vier de um
+  // `done` e o status atual for `idle`, a ancora continua valendo; QUALQUER
+  // outra transicao (working, blocked, um `done` novo) e movimento de verdade e
+  // reancora. O registro NAO muda de status ao carregar, senao a proxima
+  // renderizacao veria `idle -> idle` e perderia a ancora.
+  //
+  // Persistido porque a janela e fechada e reaberta ao longo do dia: em memoria
+  // o carry valeria so enquanto ela ficasse aberta, e o caso "fechei durante o
+  // `done` e voltei depois" mostraria o valor cru do relay.
+  const CARRY_KEY = 'herdr_dsk_carry';
+  const CARRY_MAX_AGE_MS = 48 * 3600 * 1000;
+
+  // Mesma chave do relay: (host, pane_id), e pelo mesmo motivo -- cada Herdr
+  // numera os proprios panes, entao pane id sozinho nao e unico quando o relay
+  // polla mais de um host (o campo `host` ja vem no snapshot e tem coluna
+  // propria).
+  const keyOf = (a) => `${(a && a.host) || ''}|${(a && a.pane_id) || ''}`;
+
+  const loadCarry = () => {
+    const out = new Map();
+    let raw = null;
+    try {
+      raw = JSON.parse(localStorage.getItem(CARRY_KEY) || '{}');
+    } catch (e) {
+      return out; // storage corrompido nao pode derrubar o cronometro
+    }
+    if (!raw || typeof raw !== 'object') return out;
+    const now = Date.now();
+    for (const [id, v] of Object.entries(raw)) {
+      const ts = Number(v && v.t);
+      // Id de pane e renumerado pelo Herdr e reusado depois de um restart: sem
+      // idade maxima, um pane novo herdaria a ancora de um pane morto.
+      if (!id || !isFinite(ts) || now - ts > CARRY_MAX_AGE_MS) continue;
+      out.set(id, { status: String((v && v.s) || ''), ts });
+    }
+    return out;
+  };
+
+  const carry = loadCarry();
+  let carrySaved = null;
+
+  const persistCarry = () => {
+    const payload = {};
+    for (const [id, v] of carry) payload[id] = { s: v.status, t: v.ts };
+    const json = JSON.stringify(payload);
+    if (json === carrySaved) return; // render roda a cada snapshot; disco, nao
+    carrySaved = json;
+    try {
+      localStorage.setItem(CARRY_KEY, json);
+    } catch (e) {
+      // sem persistencia o carry continua valendo nesta janela
+    }
+  };
+
+  // Ancoragem de UM pane: estado, nao exibicao.
+  const notePane = (a) => {
+    if (!a || !a.pane_id) return;
+    const id = keyOf(a);
+    const prev = carry.get(id);
+    if (prev && prev.status === 'done' && a.status === 'idle') return; // carrega
+    if (prev && prev.status === a.status && prev.ts === a.last_active_at) return;
+    carry.set(id, { status: a.status, ts: a.last_active_at });
+  };
+
+  // O que a linha mostra. So LE o estado -- quem escreve e o `track`, a partir
+  // do snapshot inteiro, para o carry nao depender de quais colunas estao
+  // visiveis nem de o layout estar em desktop.
+  const anchoredTs = (a) => {
+    const prev = carry.get(keyOf(a));
+    if (prev && prev.status === 'done' && a.status === 'idle') return prev.ts;
+    return a ? a.last_active_at : undefined;
+  };
+
+  // Snapshot inteiro. Lista vazia e o boot, antes do primeiro snapshot: podar
+  // ali apagaria o carry persistido justamente quando ele vai ser usado.
+  const track = (list) => {
+    if (!Array.isArray(list) || !list.length) return;
+    const live = new Set();
+    for (const a of list) {
+      if (!a || !a.pane_id) continue;
+      live.add(keyOf(a));
+      notePane(a);
+    }
+    for (const id of Array.from(carry.keys())) {
+      if (!live.has(id)) carry.delete(id);
+    }
+    persistCarry();
+  };
+
   const paneName = (a) => `${a.workspace_label || a.workspace_id || ''}:${a.pane_id || ''}`
     .replace(/^:/, '');
 
@@ -69,11 +168,17 @@
     },
     {
       key: 'time', label: 'Hora', width: 42,
-      cell: (a) => `<span class="c">${hhmm(a.last_active_at)}</span>`,
+      cell: (a) => `<span class="c">${hhmm(anchoredTs(a))}</span>`,
     },
     {
       key: 'since', label: 'Tempo', width: 46,
-      cell: (a) => `<span class="c c-since" data-since="${a.last_active_at || ''}">${since(a.last_active_at)}</span>`,
+      cell: (a) => {
+        // O `data-since` e o que o ticker de 15s le (desktop.js): se ele
+        // apontasse para o `last_active_at` cru, o texto daria um pulo de volta
+        // no primeiro tique depois de a linha ser carregada.
+        const ts = anchoredTs(a);
+        return `<span class="c c-since" data-since="${ts || ''}">${since(ts)}</span>`;
+      },
     },
     {
       key: 'title', label: 'Título', width: null, // null = 1fr, absorve a sobra
@@ -173,7 +278,8 @@
     template,
     isVisible,
     widthOf,
-    helpers: { esc, hhmm, since, paneName, titleOf },
+    track,
+    helpers: { esc, hhmm, since, paneName, titleOf, anchoredTs },
     setWidth(key, px) {
       const d = defOf(key);
       if (!d || d.width === null) return; // a coluna elástica não tem largura própria

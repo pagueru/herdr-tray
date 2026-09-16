@@ -119,6 +119,25 @@ func TestOverrideScriptDesligaWebPushNoDesktop(t *testing.T) {
 	}
 }
 
+func TestCarryDoCronometroInstalaForaDoLayout(t *testing.T) {
+	js := overrideScript()
+	// O carry do `done` -> `idle` precisa de waitFor próprio, fora do
+	// installLayout: a âncora tem de ser registrada nos dois modos de layout e
+	// mesmo com as colunas Tempo/Hora ocultas, senão o número reinicia na
+	// próxima vez que a sessão for aberta. E o render do autor tem de ser
+	// chamado, não reimplementado (regra do override, ADR-014).
+	for _, marker := range []string{
+		"const installCarry = () =>",
+		"waitFor(carryReady, installCarry, 'carry')",
+		"const origRender = window.render",
+		"return origRender.apply(this, arguments)",
+	} {
+		if !strings.Contains(js, marker) {
+			t.Errorf("script injetado não contém %q", marker)
+		}
+	}
+}
+
 func TestAlcaDeRedimensionarNaoPodeSerRecortada(t *testing.T) {
 	// A alça fica fora da caixa da célula (right negativo) para invadir a gap
 	// e ter área de clique confortável. Se a célula recortar o conteúdo, a
