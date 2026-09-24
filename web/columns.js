@@ -201,7 +201,12 @@
       key: 'cache', label: 'Cache', width: 100,
       cell: (a) => {
         const v = tokenOf(a, 'cache');
-        return `<span class="c c-cache${/frio/.test(v) ? ' c-dim' : ''}">${esc(v)}</span>`;
+        // Faixa pelo glifo do produtor (ADR-022): ● quente, ◑ atenção, ◔ crítico, ○/frio expirado
+        const band = /○|frio/.test(v) ? ' c-dim'
+          : v.startsWith('◔') ? ' c-crit'
+            : v.startsWith('◑') ? ' c-warn'
+              : v.startsWith('●') ? ' c-hot' : '';
+        return `<span class="c c-cache${band}">${esc(v)}</span>`;
       },
     },
     {

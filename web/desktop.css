@@ -82,6 +82,11 @@ body {
   color: var(--text);
 }
 
+/* Faixas do TTL restante: paleta Catppuccin Macchiato da sidebar e da statusline */
+#agents .agent.dsk .c-cache.c-hot { color: #A6DA95; }
+#agents .agent.dsk .c-cache.c-warn { color: #EED49F; }
+#agents .agent.dsk .c-cache.c-crit { color: #ED8796; }
+
 #agents .agent.dsk .c-cache.c-dim {
   color: var(--muted);
   opacity: 0.6;

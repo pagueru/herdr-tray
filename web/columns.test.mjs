@@ -301,6 +301,27 @@ test('coluna Cache: frio vira dim, host remoto nao usa token local, valor escapa
   assert.ok(!/CH/.test(def.cell(ag('idle', T0, 'w4:p5C'), ctx)), 'setTokens invalido limpa');
 });
 
+test('coluna Cache: classe pela faixa do glifo, pi sem faixa', () => {
+  const { cols } = load();
+  const def = cols.DEFS.find((d) => d.key === 'cache');
+  const ctx = { color: 'var(--muted)' };
+  const casos = {
+    'w1:p1': ['● CH98.0% 14:32', 'c-hot'],
+    'w1:p2': ['◑ CH98.0% 14:32', 'c-warn'],
+    'w1:p3': ['◔ CH98.0% 14:32', 'c-crit'],
+    'w1:p4': ['○ CH98.0% frio', 'c-dim'],
+    'w1:p5': ['CH50.0% frio', 'c-dim'],
+  };
+  const map = {};
+  for (const [id, [v]] of Object.entries(casos)) map[id] = { cache: v };
+  map['w1:p6'] = { cache: 'CH66.0%' };
+  cols.setTokens(map);
+  for (const [id, [, cls]] of Object.entries(casos)) {
+    assert.ok(def.cell(ag('idle', T0, id), ctx).includes(cls), `${id} deveria ter ${cls}`);
+  }
+  assert.ok(!/c-(hot|warn|crit|dim)/.test(def.cell(ag('idle', T0, 'w1:p6'), ctx)), 'pi sem faixa');
+});
+
 let falhas = 0;
 for (const [name, fn] of tests) {
   try {

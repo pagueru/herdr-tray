@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/getlantern/systray"
 	"golang.org/x/sys/windows"
@@ -47,6 +48,9 @@ func main() {
 		log.Printf("outra instância do herdr-tray já está em execução")
 		return
 	}
+
+	// Envelhece a faixa do token `cache` dos panes com a sessão ociosa (ADR-022)
+	go ageCacheTokens(15*time.Second, readPaneTokens, reportCacheValue)
 
 	stack, err := NewStack()
 	if err != nil {
