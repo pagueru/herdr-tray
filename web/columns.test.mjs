@@ -276,6 +276,31 @@ test('colunas Hora e Tempo usam o instante do done', () => {
   assert.ok(cell('time').includes(cols.helpers.hhmm(T0)), 'Hora deve ser a do done');
 });
 
+test('coluna Cache: visivel por default, vazia sem token, valor do pane local', () => {
+  const { cols } = load();
+  const def = cols.DEFS.find((d) => d.key === 'cache');
+  assert.ok(def, 'coluna cache existe');
+  assert.ok(cols.active().includes(def), 'cache visivel por default');
+  const local = ag('idle', T0, 'w4:p5C');
+  const ctx = { color: 'var(--muted)' };
+  assert.ok(!/CH/.test(def.cell(local, ctx)), 'sem token a celula fica vazia');
+  cols.setTokens({ 'w4:p5C': { cache: 'CH87.3% 14:32', smart_rename_display: 'x' } });
+  assert.ok(def.cell(local, ctx).includes('CH87.3% 14:32'), 'valor do token aparece');
+  assert.ok(!def.cell(local, ctx).includes('c-dim'), 'quente nao e dim');
+});
+
+test('coluna Cache: frio vira dim, host remoto nao usa token local, valor escapado', () => {
+  const { cols } = load();
+  const def = cols.DEFS.find((d) => d.key === 'cache');
+  const ctx = { color: 'var(--muted)' };
+  cols.setTokens({ 'w4:p5C': { cache: 'CH50.0% frio' }, 'w4:p6A': { cache: '<b>' } });
+  assert.ok(def.cell(ag('idle', T0, 'w4:p5C'), ctx).includes('c-dim'), 'frio e dim');
+  assert.ok(!/CH/.test(def.cell(ag('idle', T0, 'w4:p5C', 'hermes'), ctx)), 'pane remoto com mesma sigla fica vazio');
+  assert.ok(def.cell(ag('idle', T0, 'w4:p6A'), ctx).includes('&lt;b&gt;'), 'valor e escapado');
+  cols.setTokens(null);
+  assert.ok(!/CH/.test(def.cell(ag('idle', T0, 'w4:p5C'), ctx)), 'setTokens invalido limpa');
+});
+
 let falhas = 0;
 for (const [name, fn] of tests) {
   try {

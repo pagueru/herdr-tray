@@ -435,6 +435,28 @@
     } catch (e) {
       // idem
     }
+
+    // Tokens dos panes (coluna Cache) vem do bind Go, nao do relay. O Go
+    // mantem o cache em goroutine; aqui so se le a cada 5s. Re-render SO
+    // quando o mapa muda: o valor muda por turno ou ao esfriar, e o esfriar
+    // acontece com a sessao ociosa, quando o relay nao manda snapshot nenhum.
+    let lastTokens = '';
+    const pollTokens = async () => {
+      if (typeof window.herdrPaneTokens !== 'function' || document.hidden) return;
+      try {
+        const map = (await window.herdrPaneTokens()) || {};
+        const json = JSON.stringify(map);
+        if (json === lastTokens) return;
+        lastTokens = json;
+        COLS.setTokens(map);
+        window.render();
+      } catch (e) {
+        // Coluna Cache e cosmetica: falha do bind deixa a celula vazia.
+        if (typeof window.winLog === 'function') window.winLog('tokens: ' + e.message);
+      }
+    };
+    setInterval(pollTokens, 5000);
+    pollTokens();
   };
 
   // `agents` e `let` de state.js: binding de ESCOPO de script, nao propriedade

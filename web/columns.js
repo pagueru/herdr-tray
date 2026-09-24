@@ -138,6 +138,20 @@
   const paneName = (a) => `${a.workspace_label || a.workspace_id || ''}:${a.pane_id || ''}`
     .replace(/^:/, '');
 
+  // ---- Tokens de metadado dos panes (coluna Cache) --------------------------
+  //
+  // O relay não repassa `tokens` do `herdr pane list`; o desktop.js os busca
+  // pelo bind Go `herdrPaneTokens` e entrega aqui. Vale só para o host local:
+  // a sigla de pane (`w4:p5C`) se repete entre hosts, e o bind lê o Herdr
+  // desta máquina.
+  let paneTokens = {};
+  const setTokens = (map) => {
+    paneTokens = map && typeof map === 'object' ? map : {};
+  };
+  const tokenOf = (a, name) => (
+    a.host && a.host !== 'local' ? '' : (paneTokens[a.pane_id] || {})[name] || ''
+  );
+
   const titleOf = (a) => a.title || a.label || a.project || a.pane_id || '';
 
   const basename = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
@@ -178,6 +192,16 @@
         // no primeiro tique depois de a linha ser carregada.
         const ts = anchoredTs(a);
         return `<span class="c c-since" data-since="${ts || ''}">${since(ts)}</span>`;
+      },
+    },
+    {
+      // Token `cache` do pane (produtores: statusline do Claude, session-border
+      // do pi). Agente sem produtor fica com a celula vazia (plano 2026-09-24,
+      // D1). `CH100.0% 14:32` = 14 caracteres, ~100px na calibracao acima.
+      key: 'cache', label: 'Cache', width: 100,
+      cell: (a) => {
+        const v = tokenOf(a, 'cache');
+        return `<span class="c c-cache${/frio/.test(v) ? ' c-dim' : ''}">${esc(v)}</span>`;
       },
     },
     {
@@ -279,6 +303,7 @@
     isVisible,
     widthOf,
     track,
+    setTokens,
     helpers: { esc, hhmm, since, paneName, titleOf, anchoredTs },
     setWidth(key, px) {
       const d = defOf(key);

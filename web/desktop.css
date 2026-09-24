@@ -75,6 +75,18 @@ body {
   opacity: 0.75;
 }
 
+/* Cache hit do prompt (coluna Cache): quente em destaque, frio apagado, como
+   o verde/cinza da sidebar do Herdr. */
+#agents .agent.dsk .c-cache {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+#agents .agent.dsk .c-cache.c-dim {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
 /* Sessao bloqueada pulsa ate ser aberta. Substitui o ticker de blink em Go
    (500ms + Invalidate na TableView): aqui o proprio bucket `needs` sai da
    selecao quando o upstream atualiza last_seen_at, e a animacao para sozinha. */

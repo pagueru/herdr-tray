@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	webview2 "github.com/jchv/go-webview2"
 	"github.com/tailscale/win"
@@ -183,6 +184,7 @@ func runSessionsWindow(url string, topmost bool) {
 
 	hwnd := win.HWND(uintptr(w.Window()))
 	bindWindowChrome(w, hwnd)
+	bindPaneTokens(w)
 	applyDarkTitleBar(hwnd)
 
 	// Init roda antes de qualquer script do documento e persiste por
@@ -229,6 +231,17 @@ func bindWindowChrome(w webview2.WebView, hwnd win.HWND) {
 	// Sem Dispatch: é leitura, e o JS espera o valor de retorno.
 	if err := w.Bind("winIsMaximized", func() bool { return win.IsZoomed(hwnd) }); err != nil {
 		log.Printf("bind winIsMaximized: %v", err)
+	}
+}
+
+// bindPaneTokens expõe os tokens de metadado dos panes (coluna Cache). O
+// relay não repassa esse campo, então a janela lê do Herdr local; o poll de
+// 5 s acompanha o ticker da coluna Tempo e custa ~12 ms por leitura.
+func bindPaneTokens(w webview2.WebView) {
+	cache := &paneTokensCache{}
+	go cache.refreshEvery(5*time.Second, readPaneTokens)
+	if err := w.Bind("herdrPaneTokens", cache.Get); err != nil {
+		log.Printf("bind herdrPaneTokens: %v", err)
 	}
 }
 
