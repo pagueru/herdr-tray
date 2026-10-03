@@ -47,7 +47,8 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 	if sessions != nil {
 		systray.AddSeparator()
 		mShowSessions = systray.AddMenuItem("Mostrar sessões", "Abre a janela de sessões ativas")
-		mAlwaysOnTop = systray.AddMenuItemCheckbox("Sempre visível (topo)", "", true)
+		// Desmarcado por padrão a cada start, por preferência do operador (2026-10-03)
+		mAlwaysOnTop = systray.AddMenuItemCheckbox("Sempre visível (topo)", "", false)
 	}
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("Sair", "Encerra o app e derruba relay/túnel")
