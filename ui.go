@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	"github.com/getlantern/systray"
@@ -40,6 +41,8 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 
 	mStart := systray.AddMenuItem("Iniciar relay + túnel", "Sobe o relay e o túnel do herdr-remote")
 	mStop := systray.AddMenuItem("Parar relay + túnel", "Derruba o relay e o túnel")
+	systray.AddSeparator()
+	mNewClaudeTab := systray.AddMenuItem("Nova tab com Claude", "Abre uma tab no Herdr na raiz do usuário e roda claude")
 	systray.AddSeparator()
 	mAutostart := systray.AddMenuItemCheckbox("Iniciar com o Windows", "", store.IsEnabled())
 	var mShowSessions *systray.MenuItem
@@ -165,6 +168,19 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 				if res.err != nil {
 					notify.Notify("herdr-tray", fmt.Sprintf("Falha ao %s: %v", res.action, res.err))
 				}
+			case <-mNewClaudeTab.ClickedCh:
+				// Goroutine própria: são duas chamadas ao CLI e o loop de eventos
+				// também cuida do ticker e do badge.
+				go func() {
+					home, err := os.UserHomeDir()
+					if err == nil {
+						err = openClaudeTab(execHerdr, home)
+					}
+					if err != nil {
+						notify.Notify("herdr-tray", fmt.Sprintf("Falha ao abrir tab com Claude: %v", err))
+					}
+				}()
+				continue
 			case <-mAutostart.ClickedCh:
 				toggleAutostart(mAutostart, store)
 				brokenCache = store.IsBroken()
