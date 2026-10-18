@@ -43,6 +43,7 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 	mStop := systray.AddMenuItem("Parar relay + túnel", "Derruba o relay e o túnel")
 	systray.AddSeparator()
 	mNewClaudeTab := systray.AddMenuItem("Nova tab com Claude", "Abre uma tab no Herdr na raiz do usuário e roda claude")
+	mPhoneMode := systray.AddMenuItemCheckbox("Modo celular", "Deixa a janela do Herdr estreita e com a altura do monitor mais alto, para o mirror no celular", false)
 	systray.AddSeparator()
 	mAutostart := systray.AddMenuItemCheckbox("Iniciar com o Windows", "", store.IsEnabled())
 	var mShowSessions *systray.MenuItem
@@ -61,6 +62,7 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 	// ANTES de `go func(){...}()` — o Go memory model garante que isso
 	// acontece-antes do início da goroutine, então não há race mesmo sem
 	// mutex: nenhuma outra goroutine lê/escreve `busy`).
+	phone := &phoneMode{}
 	busy := false
 	opResult := make(chan opDone, 1)
 	// brokenCache evita rodar `reg query` a cada tick de 5s do ticker: é
@@ -180,6 +182,18 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 						notify.Notify("herdr-tray", fmt.Sprintf("Falha ao abrir tab com Claude: %v", err))
 					}
 				}()
+				continue
+			case <-mPhoneMode.ClickedCh:
+				// No loop de eventos, não em goroutine: as varreduras de janela e de
+				// monitor usam estado global (uma por vez, como em window_find.go).
+				if mPhoneMode.Checked() {
+					phone.Disable()
+					mPhoneMode.Uncheck()
+				} else if err := phone.Enable(); err != nil {
+					notify.Notify("herdr-tray", fmt.Sprintf("Modo celular: %v", err))
+				} else {
+					mPhoneMode.Check()
+				}
 				continue
 			case <-mAutostart.ClickedCh:
 				toggleAutostart(mAutostart, store)
