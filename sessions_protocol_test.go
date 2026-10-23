@@ -126,3 +126,13 @@ func TestDecodeAgentNuloOuAusente(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodePhoneModeRequest(t *testing.T) {
+	msg, err := decodeRelayMessage([]byte(`{"type":"phone_mode_request","on":true}`))
+	if err != nil {
+		t.Fatalf("erro inesperado: %v", err)
+	}
+	if msg.Type != "phone_mode_request" || msg.On == nil || !*msg.On {
+		t.Fatalf("pedido do modo celular perdido no decode: %+v", msg)
+	}
+}

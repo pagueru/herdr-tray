@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -102,5 +103,28 @@ func TestBlockedTrackerPiscaSoNaChegada(t *testing.T) {
 	b.novos([]string{})
 	if novos := b.novos([]string{"w1:p2"}); len(novos) != 1 {
 		t.Fatalf("bloqueio que voltou deveria piscar: %v", novos)
+	}
+}
+
+func TestSetPhoneModeIdempotent(t *testing.T) {
+	enables, disables := 0, 0
+	enable := func() error { enables++; return nil }
+	disable := func() { disables++ }
+
+	if on, err := setPhoneMode(true, true, enable, disable); !on || err != nil || enables != 0 || disables != 0 {
+		t.Fatalf("ligar já ligado mexeu na janela: on=%v err=%v enable=%d disable=%d", on, err, enables, disables)
+	}
+	if on, _ := setPhoneMode(false, false, enable, disable); on || enables != 0 || disables != 0 {
+		t.Fatalf("desligar já desligado mexeu na janela: on=%v enable=%d disable=%d", on, enables, disables)
+	}
+	if on, _ := setPhoneMode(true, false, enable, disable); !on || enables != 1 {
+		t.Fatalf("ligar não chamou enable: on=%v enable=%d", on, enables)
+	}
+	if on, _ := setPhoneMode(false, true, enable, disable); on || disables != 1 {
+		t.Fatalf("desligar não chamou disable: on=%v disable=%d", on, disables)
+	}
+	fail := func() error { return errors.New("sem janela") }
+	if on, err := setPhoneMode(true, false, fail, disable); on || err == nil {
+		t.Fatalf("erro do enable deveria devolver on=false e o erro: on=%v err=%v", on, err)
 	}
 }

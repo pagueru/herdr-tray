@@ -28,6 +28,8 @@ type RelayMessage struct {
 	Type   string        `json:"type"`
 	Agents []PanePayload `json:"agents"`
 	Agent  *PanePayload  `json:"agent"`
+	// On vem só no "phone_mode_request" (patch local do relay, TODO-038).
+	On *bool `json:"on"`
 }
 
 // relayEnvelope é o envelope cru. `agent` fica como RawMessage porque o relay
@@ -38,6 +40,7 @@ type relayEnvelope struct {
 	Type   string          `json:"type"`
 	Agents []PanePayload   `json:"agents"`
 	Agent  json.RawMessage `json:"agent"`
+	On     *bool           `json:"on"`
 }
 
 // decodeRelayMessage decodifica uma mensagem WebSocket bruta do relay.
@@ -57,7 +60,9 @@ func decodeRelayMessage(raw []byte) (RelayMessage, error) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return RelayMessage{}, err
 	}
-	msg := RelayMessage{Type: env.Type, Agents: env.Agents}
+	// Todo campo novo do envelope entra AQUI: os retornos antecipados abaixo
+	// (agent ausente ou string) devolvem este literal.
+	msg := RelayMessage{Type: env.Type, Agents: env.Agents, On: env.On}
 
 	trimmed := bytes.TrimSpace(env.Agent)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {

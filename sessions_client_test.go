@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,4 +86,72 @@ func TestSessionClientStopIsIdempotent(t *testing.T) {
 	client.Start()
 	client.Stop()
 	client.Stop() // segunda chamada nao pode panicar (ex.: WM_DESTROY + WM_ENDSESSION no app real)
+}
+
+func TestSessionClientSendsTrayHeaderAndRepublishesOnConnect(t *testing.T) {
+	type got struct {
+		header string
+		body   string
+	}
+	gotCh := make(chan got, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		gotCh <- got{header: r.Header.Get("X-Herdr-Tray"), body: string(data)}
+	}))
+	defer srv.Close()
+
+	client := NewSessionClient("ws"+srv.URL[len("http"):], NewSessionStore(), func() {})
+	client.Publish(map[string]any{"type": "phone_mode_state", "on": false, "error": ""})
+	client.Start()
+	defer client.Stop()
+
+	select {
+	case g := <-gotCh:
+		if g.header != "1" {
+			t.Fatalf("header X-Herdr-Tray = %q, want 1", g.header)
+		}
+		if !strings.Contains(g.body, `"phone_mode_state"`) {
+			t.Fatalf("estado não reenviado na conexão: %s", g.body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("o relay falso não recebeu nada")
+	}
+}
+
+func TestSessionClientRoutesPhoneRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		_ = c.Write(context.Background(), websocket.MessageText, []byte(`{"type":"phone_mode_request","on":false}`))
+		time.Sleep(2 * time.Second)
+	}))
+	defer srv.Close()
+
+	got := make(chan bool, 1)
+	client := NewSessionClient("ws"+srv.URL[len("http"):], NewSessionStore(), func() {})
+	client.SetPhoneRequestHandler(func(on bool) { got <- on })
+	client.Start()
+	defer client.Stop()
+
+	select {
+	case on := <-got:
+		if on {
+			t.Fatal("pedido chegou como on=true, want false")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler do modo celular não disparou")
+	}
 }

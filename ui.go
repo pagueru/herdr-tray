@@ -63,6 +63,40 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 	// acontece-antes do início da goroutine, então não há race mesmo sem
 	// mutex: nenhuma outra goroutine lê/escreve `busy`).
 	phone := &phoneMode{}
+	// Pedido do celular pelo relay (TODO-038). Buffer 1 e envio sem bloquear:
+	// o leitor do WebSocket não pode travar no loop de eventos; um segundo
+	// toque perdido não importa, porque a página segue o estado publicado.
+	phoneReq := make(chan bool, 1)
+	publishPhone := func(on bool, errText string) {
+		if sessions != nil {
+			sessions.client.Publish(map[string]any{"type": "phone_mode_state", "on": on, "error": errText})
+		}
+	}
+	if sessions != nil {
+		sessions.client.SetPhoneRequestHandler(func(on bool) {
+			select {
+			case phoneReq <- on:
+			default:
+			}
+		})
+	}
+	publishPhone(false, "")
+	// applyPhone roda só no loop de eventos (varredura de janela e monitor usa
+	// estado global, uma por vez, como em window_find.go).
+	applyPhone := func(want bool) {
+		on, err := setPhoneMode(want, mPhoneMode.Checked(), phone.Enable, phone.Disable)
+		if on {
+			mPhoneMode.Check()
+		} else {
+			mPhoneMode.Uncheck()
+		}
+		errText := ""
+		if err != nil {
+			errText = err.Error()
+			notify.Notify("herdr-tray", fmt.Sprintf("Modo celular: %v", err))
+		}
+		publishPhone(on, errText)
+	}
 	busy := false
 	opResult := make(chan opDone, 1)
 	// brokenCache evita rodar `reg query` a cada tick de 5s do ticker: é
@@ -184,16 +218,10 @@ func onReady(stack *Stack, store AutostartStore, notify Notifier, autoStart bool
 				}()
 				continue
 			case <-mPhoneMode.ClickedCh:
-				// No loop de eventos, não em goroutine: as varreduras de janela e de
-				// monitor usam estado global (uma por vez, como em window_find.go).
-				if mPhoneMode.Checked() {
-					phone.Disable()
-					mPhoneMode.Uncheck()
-				} else if err := phone.Enable(); err != nil {
-					notify.Notify("herdr-tray", fmt.Sprintf("Modo celular: %v", err))
-				} else {
-					mPhoneMode.Check()
-				}
+				applyPhone(!mPhoneMode.Checked())
+				continue
+			case want := <-phoneReq:
+				applyPhone(want)
 				continue
 			case <-mAutostart.ClickedCh:
 				toggleAutostart(mAutostart, store)
@@ -357,4 +385,22 @@ func safeClickedCh(item *systray.MenuItem) chan struct{} {
 		return nil
 	}
 	return item.ClickedCh
+}
+
+// setPhoneMode leva o modo celular ao estado pedido e devolve o estado final.
+// Pedir o estado atual não mexe na janela: ligar duas vezes regravaria o
+// WINDOWPLACEMENT guardado com a janela já estreita, e desligar depois não
+// teria mais o tamanho original para devolver.
+func setPhoneMode(want, cur bool, enable func() error, disable func()) (bool, error) {
+	if want == cur {
+		return cur, nil
+	}
+	if !want {
+		disable()
+		return false, nil
+	}
+	if err := enable(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
