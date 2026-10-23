@@ -20,9 +20,10 @@ import (
 // janela ao que era (TODO-037 do projeto herdr no Ledger).
 
 // phoneFrameWidthDIP é a largura da moldura VISÍVEL aprovada pelo operador em
-// 2026-10-17, medida a 96 DPI (549 px). Em DIP para manter as colunas num
+// 2026-10-22, medida pela moldura do DWM a 96 DPI (618 px; os 549 px de
+// 2026-10-17 deixavam o texto estreito no celular). Em DIP para manter as colunas num
 // monitor com escala diferente: o Windows Terminal escala a fonte pelo DPI.
-const phoneFrameWidthDIP = 549
+const phoneFrameWidthDIP = 618
 
 // terminalExe é o processo que hospeda o cliente Herdr nesta máquina.
 const terminalExe = "windowsterminal.exe"

@@ -38,7 +38,7 @@ func TestPickTallestMonitorSemMonitor(t *testing.T) {
 func TestPhoneFrameReproduzAJanelaAprovada(t *testing.T) {
 	// Medido em 2026-10-17: moldura visível (-1080,-845)-(-531,1039).
 	got := phoneFrame(monitorRetrato)
-	want := rect(-1080, -845, -531, 1039)
+	want := rect(-1080, -845, -462, 1039)
 	if got != want {
 		t.Fatalf("moldura %+v, esperava %+v", got, want)
 	}
@@ -46,7 +46,7 @@ func TestPhoneFrameReproduzAJanelaAprovada(t *testing.T) {
 
 func TestPhoneFrameNoPrincipalUsaAAlturaDele(t *testing.T) {
 	got := phoneFrame(monitorPrincipal)
-	want := rect(0, 0, 549, 1044)
+	want := rect(0, 0, 618, 1044)
 	if got != want {
 		t.Fatalf("moldura %+v, esperava %+v", got, want)
 	}
@@ -54,8 +54,8 @@ func TestPhoneFrameNoPrincipalUsaAAlturaDele(t *testing.T) {
 
 func TestPhoneFrameEscalaALarguraPeloDPI(t *testing.T) {
 	m := monitorArea{work: rect(0, 0, 2880, 1560), dpi: 144}
-	if w := phoneFrame(m).Right; w != 823 {
-		t.Fatalf("largura em 150%% deveria ser 823 px (549 DIP), veio %d", w)
+	if w := phoneFrame(m).Right; w != 927 {
+		t.Fatalf("largura em 150%% deveria ser 927 px (618 DIP), veio %d", w)
 	}
 }
 
