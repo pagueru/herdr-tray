@@ -17,6 +17,7 @@ type Stack struct {
 	tunnel       *ProcessManager // nil quando o modo resolvido é "none" ou cloudflared ausente
 	sessionsWS   string
 	sessionsHTTP string
+	token        string
 }
 
 // NewStack lê o ambiente real (config.env/secrets.env + os.Environ()) e
@@ -71,24 +72,29 @@ func newStackFromEnv(env []string) (*Stack, error) {
 		return nil, err
 	}
 
-	sessionsURL := url.URL{Scheme: "ws", Host: fmt.Sprintf("%s:%d", relayHost, port), Path: "/"}
-	if token, _ := envValue(env, "HERDR_RELAY_TOKEN"); token != "" {
-		q := sessionsURL.Query()
-		q.Set("token", token)
-		sessionsURL.RawQuery = q.Encode()
-	}
+	// A URL do WebSocket vai SEM token: o cliente manda o token por header
+	// Authorization, e o erro de dial (que carrega a URL) não o leva mais ao
+	// tray.log (TODO-022).
+	token, _ := envValue(env, "HERDR_RELAY_TOKEN")
+	host := fmt.Sprintf("%s:%d", relayHost, port)
+	sessionsURL := url.URL{Scheme: "ws", Host: host, Path: "/"}
 
-	// Mesma URL com esquema http: é o que a janela de sessões carrega no
+	// Mesmo host com esquema http: é o que a janela de sessões carrega no
 	// WebView2. A própria página do relay lê o token da query string e
 	// autodetecta o relay que a serviu (web/js/state.js:30), então não há
 	// nada a configurar do lado do cliente.
-	httpURL := sessionsURL
-	httpURL.Scheme = "http"
+	httpURL := url.URL{Scheme: "http", Host: host, Path: "/"}
+	if token != "" {
+		q := httpURL.Query()
+		q.Set("token", token)
+		httpURL.RawQuery = q.Encode()
+	}
 
 	return &Stack{
 		relay: relay, tunnel: tunnel,
 		sessionsWS:   sessionsURL.String(),
 		sessionsHTTP: httpURL.String(),
+		token:        token,
 	}, nil
 }
 
@@ -138,8 +144,11 @@ func (s *Stack) ReapOrphanedTunnel() {
 }
 
 // SessionsWSURL é a URL de conexão do cliente WebSocket de sessões (mesmo
-// host/porta/token que o relay já usa, token URL-encoded).
+// host/porta que o relay já usa, sem token: ver RelayToken).
 func (s *Stack) SessionsWSURL() string { return s.sessionsWS }
+
+// RelayToken é o token do relay, enviado pelo cliente WebSocket em header.
+func (s *Stack) RelayToken() string { return s.token }
 
 // SessionsHTTPURL é a URL da web UI que o relay serve, usada pela janela de
 // sessões no WebView2.

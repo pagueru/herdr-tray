@@ -164,15 +164,20 @@ func TestNewStackPropagatesInvalidTunnelMode(t *testing.T) {
 	}
 }
 
-func TestSessionsWSURLIncludesTokenAndPort(t *testing.T) {
+// O token sai da URL do WebSocket e vai por header (TODO-022): erro de dial
+// carrega a URL, e URL com token ia parar no tray.log.
+func TestSessionsWSURLOmitsToken(t *testing.T) {
 	env := []string{"HERDR_RELAY_HOST=192.168.1.185", "HERDR_RELAY_TOKEN=abc123", "HERDR_RELAY_PORT=9999", "HERDR_TUNNEL_MODE=none"}
 	s, err := newStackFromEnv(env)
 	if err != nil {
 		t.Fatalf("newStackFromEnv: %v", err)
 	}
-	want := "ws://192.168.1.185:9999/?token=abc123"
+	want := "ws://192.168.1.185:9999/"
 	if got := s.SessionsWSURL(); got != want {
 		t.Fatalf("SessionsWSURL() = %q, want %q", got, want)
+	}
+	if got := s.RelayToken(); got != "abc123" {
+		t.Fatalf("RelayToken() = %q, want abc123", got)
 	}
 }
 
@@ -188,15 +193,15 @@ func TestSessionsWSURLDefaultsToLoopbackNoToken(t *testing.T) {
 	}
 }
 
-func TestSessionsWSURLEscapesToken(t *testing.T) {
+func TestSessionsHTTPURLEscapesToken(t *testing.T) {
 	env := []string{"HERDR_TUNNEL_MODE=none", "HERDR_RELAY_TOKEN=a+b=c&d"}
 	s, err := newStackFromEnv(env)
 	if err != nil {
 		t.Fatalf("newStackFromEnv: %v", err)
 	}
-	want := "ws://127.0.0.1:8375/?token=a%2Bb%3Dc%26d"
-	if got := s.SessionsWSURL(); got != want {
-		t.Fatalf("SessionsWSURL() = %q, want %q (token deve ser URL-encoded)", got, want)
+	want := "http://127.0.0.1:8375/?token=a%2Bb%3Dc%26d"
+	if got := s.SessionsHTTPURL(); got != want {
+		t.Fatalf("SessionsHTTPURL() = %q, want %q (token deve ser URL-encoded)", got, want)
 	}
 }
 
@@ -215,9 +220,9 @@ func TestSessionsHTTPURLUsesSameHostPortAndToken(t *testing.T) {
 	if got := s.SessionsHTTPURL(); got != want {
 		t.Errorf("SessionsHTTPURL() = %q, want %q", got, want)
 	}
-	// A URL do WebSocket não pode mudar: é ela que alimenta a contagem de
-	// pendências no tooltip do tray.
-	if ws := s.SessionsWSURL(); ws != "ws://192.168.1.185:9999/?token=abc123" {
+	// A URL do WebSocket segue no mesmo host e porta, sem o token, que vai
+	// por header.
+	if ws := s.SessionsWSURL(); ws != "ws://192.168.1.185:9999/" {
 		t.Errorf("SessionsWSURL() mudou: %q", ws)
 	}
 }

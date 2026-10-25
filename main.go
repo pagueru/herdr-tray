@@ -72,7 +72,7 @@ func main() {
 			sessionStore := NewSessionStore()
 			// O cliente segue rodando só para a contagem de pendências no
 			// tooltip: a janela tem o WebSocket dela, dentro da página.
-			client := NewSessionClient(stack.SessionsWSURL(), sessionStore, func() {})
+			client := NewSessionClient(stack.SessionsWSURL(), stack.RelayToken(), sessionStore, func() {})
 			client.Start()
 			sessions = &sessionsUI{
 				store:   sessionStore,

@@ -28,7 +28,7 @@ func TestSessionClientAppliesFirstSnapshot(t *testing.T) {
 	url := "ws" + srv.URL[len("http"):]
 	store := NewSessionStore()
 	changed := make(chan struct{}, 10)
-	client := NewSessionClient(url, store, func() { changed <- struct{}{} })
+	client := NewSessionClient(url, "", store, func() { changed <- struct{}{} })
 	client.Start()
 	defer client.Stop()
 
@@ -64,7 +64,7 @@ func TestSessionClientReconnectsAfterServerCloses(t *testing.T) {
 	url := "ws" + srv.URL[len("http"):]
 	store := NewSessionStore()
 	changed := make(chan struct{}, 10)
-	client := NewSessionClient(url, store, func() { changed <- struct{}{} })
+	client := NewSessionClient(url, "", store, func() { changed <- struct{}{} })
 	client.reconnectDelay = 100 * time.Millisecond // acelera o teste
 	client.Start()
 	defer client.Stop()
@@ -82,7 +82,7 @@ func TestSessionClientReconnectsAfterServerCloses(t *testing.T) {
 
 func TestSessionClientStopIsIdempotent(t *testing.T) {
 	store := NewSessionStore()
-	client := NewSessionClient("ws://127.0.0.1:1", store, nil)
+	client := NewSessionClient("ws://127.0.0.1:1", "", store, nil)
 	client.Start()
 	client.Stop()
 	client.Stop() // segunda chamada nao pode panicar (ex.: WM_DESTROY + WM_ENDSESSION no app real)
@@ -110,7 +110,7 @@ func TestSessionClientSendsTrayHeaderAndRepublishesOnConnect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewSessionClient("ws"+srv.URL[len("http"):], NewSessionStore(), func() {})
+	client := NewSessionClient("ws"+srv.URL[len("http"):], "", NewSessionStore(), func() {})
 	client.Publish(map[string]any{"type": "phone_mode_state", "on": false, "error": ""})
 	client.Start()
 	defer client.Stop()
@@ -141,7 +141,7 @@ func TestSessionClientRoutesPhoneRequest(t *testing.T) {
 	defer srv.Close()
 
 	got := make(chan bool, 1)
-	client := NewSessionClient("ws"+srv.URL[len("http"):], NewSessionStore(), func() {})
+	client := NewSessionClient("ws"+srv.URL[len("http"):], "", NewSessionStore(), func() {})
 	client.SetPhoneRequestHandler(func(on bool) { got <- on })
 	client.Start()
 	defer client.Stop()
@@ -153,5 +153,38 @@ func TestSessionClientRoutesPhoneRequest(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("handler do modo celular não disparou")
+	}
+}
+
+func TestSessionClientSendsBearerToken(t *testing.T) {
+	type got struct{ auth, query string }
+	gotCh := make(chan got, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case gotCh <- got{auth: r.Header.Get("Authorization"), query: r.URL.RawQuery}:
+		default:
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		c.CloseNow()
+	}))
+	defer srv.Close()
+
+	client := NewSessionClient("ws"+srv.URL[len("http"):], "abc123", NewSessionStore(), func() {})
+	client.Start()
+	defer client.Stop()
+
+	select {
+	case g := <-gotCh:
+		if g.auth != "Bearer abc123" {
+			t.Fatalf("Authorization = %q, want Bearer abc123", g.auth)
+		}
+		if g.query != "" {
+			t.Fatalf("query deveria vir vazia, veio %q", g.query)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("o relay falso não recebeu a conexão")
 	}
 }

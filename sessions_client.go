@@ -16,6 +16,7 @@ import (
 // cair -- nunca bloqueia o chamador (roda inteiro numa goroutine própria).
 type SessionClient struct {
 	url            string
+	token          string
 	store          *SessionStore
 	onChange       func()
 	reconnectDelay time.Duration
@@ -68,9 +69,12 @@ func (c *SessionClient) write(conn *websocket.Conn, data []byte) {
 	}
 }
 
-func NewSessionClient(url string, store *SessionStore, onChange func()) *SessionClient {
+// NewSessionClient recebe o token à parte da URL: ele vai no header
+// Authorization, nunca na query string (TODO-022).
+func NewSessionClient(url, token string, store *SessionStore, onChange func()) *SessionClient {
 	return &SessionClient{
 		url:            url,
+		token:          token,
 		store:          store,
 		onChange:       onChange,
 		reconnectDelay: 3 * time.Second,
@@ -121,9 +125,11 @@ func (c *SessionClient) connectAndRead() error {
 		}
 	}()
 
-	conn, _, err := websocket.Dial(ctx, c.url, &websocket.DialOptions{
-		HTTPHeader: http.Header{trayHeader: []string{"1"}},
-	})
+	header := http.Header{trayHeader: []string{"1"}}
+	if c.token != "" {
+		header.Set("Authorization", "Bearer "+c.token)
+	}
+	conn, _, err := websocket.Dial(ctx, c.url, &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {
 		return err
 	}
