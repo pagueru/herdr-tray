@@ -289,5 +289,9 @@ func openLogFile(path string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
+	// Falha ao girar (filho adotado ainda segurando o arquivo) segue em append.
+	if _, err := rotateIfLarge(path, logRotateLimit); err != nil {
+		log.Printf("rotacionar %s: %v", filepath.Base(path), err)
+	}
 	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 }
