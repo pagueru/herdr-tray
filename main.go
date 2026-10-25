@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"flag"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -25,8 +26,6 @@ type sessionsUI struct {
 }
 
 func main() {
-	initLogging()
-
 	autostart := flag.Bool("start-server", false,
 		"inicia o relay e o túnel junto com o app (usado pelo autostart)")
 	sessionsMode := flag.Bool("sessions", false,
@@ -34,6 +33,7 @@ func main() {
 	sessionsURL := flag.String("url", "", "URL da web UI do relay (com --sessions)")
 	sessionsTopmost := flag.Bool("topmost", false, "abre a janela sempre visível (com --sessions)")
 	flag.Parse()
+	initLogging(false)
 
 	if *sessionsMode {
 		// Modo janela: processo separado, spawnado pelo tray. ANTES do mutex
@@ -48,6 +48,9 @@ func main() {
 		log.Printf("outra instância do herdr-tray já está em execução")
 		return
 	}
+	// Só a instância principal gira o tray.log, depois do mutex e antes de
+	// qualquer goroutine: o processo --sessions escreve no mesmo arquivo.
+	initLogging(true)
 
 	// Envelhece a faixa do token `cache` dos panes com a sessão ociosa (ADR-022)
 	go ageCacheTokens(15*time.Second, readPaneTokens, reportCacheValue)
@@ -114,17 +117,52 @@ func main() {
 // bootstrap (token ausente, uv não encontrado, script do relay ausente,
 // segunda instância) ficam em tray.log mesmo antes de qualquer processo
 // filho existir.
-func initLogging() {
+//
+// O token do relay é lido aqui, antes de qualquer goroutine, e redigido de
+// toda linha gravada (TODO-022). rotate gira o arquivo antes de reabrir:
+// fecha o handle próprio primeiro, porque no Windows o rename falha com
+// qualquer handle aberto.
+func initLogging(rotate bool) {
+	home, _ := os.UserHomeDir()
+	token, _ := envValue(loadRelayEnv(home), "HERDR_RELAY_TOKEN")
 	dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "herdr-tray")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+
+	log.SetOutput(io.Discard)
+	if trayLogFile != nil {
+		_ = trayLogFile.Close()
+		trayLogFile = nil
+	}
+	var rotErr error
+	if rotate {
+		_, rotErr = rotateIfLarge(filepath.Join(dir, "tray.log"), logRotateLimit)
+	}
+	f, w, err := openTrayLog(dir, token)
+	if err != nil {
+		// Nunca deixar o log apontando para um arquivo fechado.
+		log.SetOutput(os.Stderr)
 		return
+	}
+	trayLogFile = f
+	log.SetOutput(w)
+	log.SetFlags(log.LstdFlags)
+	if rotErr != nil {
+		log.Printf("rotacionar tray.log: %v", rotErr)
+	}
+}
+
+// trayLogFile é o handle do tray.log aberto por initLogging.
+var trayLogFile *os.File
+
+// openTrayLog abre o tray.log em append atrás do redator de token.
+func openTrayLog(dir, token string) (*os.File, io.Writer, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, nil, err
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "tray.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return
+		return nil, nil, err
 	}
-	log.SetOutput(f)
-	log.SetFlags(log.LstdFlags)
+	return f, newRedactingWriter(f, token), nil
 }
 
 // acquireSingleInstance cria/verifica um mutex nomeado e retorna true se
