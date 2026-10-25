@@ -22,6 +22,7 @@ type SessionClient struct {
 	reconnectDelay time.Duration
 	stopCh         chan struct{}
 	stopOnce       sync.Once
+	done           chan struct{} // fechado quando run sai
 
 	// Modo celular acionado pelo celular (TODO-038): o relay repassa o pedido
 	// por esta conexão e o tray publica o estado de volta. mu guarda a troca
@@ -79,6 +80,7 @@ func NewSessionClient(url, token string, store *SessionStore, onChange func()) *
 		onChange:       onChange,
 		reconnectDelay: 3 * time.Second,
 		stopCh:         make(chan struct{}),
+		done:           make(chan struct{}),
 	}
 }
 
@@ -93,7 +95,23 @@ func (c *SessionClient) Stop() {
 	c.stopOnce.Do(func() { close(c.stopCh) })
 }
 
+// run registra só a transição: a primeira queda e a volta. Com reconexão a
+// cada 3 s, uma linha por tentativa encheu o tray.log com 18 mil linhas
+// (TODO-022).
 func (c *SessionClient) run() {
+	defer close(c.done)
+	var (
+		down      bool
+		fails     int
+		downSince time.Time
+	)
+	onConnected := func() {
+		if down {
+			log.Printf("sessions: conexão com o relay voltou após %d tentativa(s) em %s",
+				fails, time.Since(downSince).Round(time.Second))
+		}
+		down, fails = false, 0
+	}
 	for {
 		select {
 		case <-c.stopCh:
@@ -101,8 +119,16 @@ func (c *SessionClient) run() {
 		default:
 		}
 
-		if err := c.connectAndRead(); err != nil {
-			log.Printf("sessions: conexão com o relay caiu: %v", err)
+		err := c.connectAndRead(onConnected)
+		if c.stopping() {
+			return
+		}
+		if err != nil {
+			fails++
+			if !down {
+				log.Printf("sessions: conexão com o relay caiu: %v", err)
+				down, downSince = true, time.Now()
+			}
 		}
 
 		select {
@@ -113,7 +139,20 @@ func (c *SessionClient) run() {
 	}
 }
 
-func (c *SessionClient) connectAndRead() error {
+// stopping diz se Stop já foi chamado: erro depois disso é o cancelamento do
+// próprio Stop, não queda do relay.
+func (c *SessionClient) stopping() bool {
+	select {
+	case <-c.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// connectAndRead chama onConnected logo depois do dial bem-sucedido, antes
+// de reenviar o último estado publicado.
+func (c *SessionClient) connectAndRead(onConnected func()) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -134,6 +173,7 @@ func (c *SessionClient) connectAndRead() error {
 		return err
 	}
 	defer conn.CloseNow()
+	onConnected()
 
 	c.mu.Lock()
 	c.conn = conn
