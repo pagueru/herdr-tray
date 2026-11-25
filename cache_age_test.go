@@ -57,6 +57,24 @@ func TestAgeCacheOnce(t *testing.T) {
 	}
 }
 
+// O JSON do Claude traz o TTL como "1h" ou "5m" (ou número em segundos): o
+// cache_ttl do token pode chegar em qualquer das formas e vira segundos.
+func TestAgeCacheOnceTTLComUnidade(t *testing.T) {
+	now := int64(1_000_000)
+	snap := map[string]map[string]string{
+		"w1:p1": {"cache": "● CH98.0% 14:32", "cache_exp": "1001000", "cache_ttl": "1h"},  // 27% de 3600: atenção
+		"w1:p2": {"cache": "● CH98.0% 14:32", "cache_exp": "1000100", "cache_ttl": "5m"},  // 33% de 300: atenção
+		"w1:p3": {"cache": "● CH90.0% 15:00", "cache_exp": "1003000", "cache_ttl": "1h"},  // 83%: fica
+		"w1:p4": {"cache": "● CH90.0% 15:00", "cache_exp": "1003000", "cache_ttl": "xyz"}, // inválido: ignora
+	}
+	got := map[string]string{}
+	report := func(pane, value string) error { got[pane] = value; return nil }
+	n := ageCacheOnce(now, func() map[string]map[string]string { return snap }, report)
+	if n != 2 || got["w1:p1"] != "◑ CH98.0% 14:32" || got["w1:p2"] != "◑ CH98.0% 14:32" {
+		t.Fatalf("esperava p1 e p2 em atenção, veio n=%d %v", n, got)
+	}
+}
+
 func TestAgeCacheOnceGuardDeCorrida(t *testing.T) {
 	now := int64(1_000_000)
 	old := map[string]map[string]string{"w1:p1": {"cache": "● CH98.0% 14:32", "cache_exp": "1001000", "cache_ttl": "3600"}}

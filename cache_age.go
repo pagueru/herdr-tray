@@ -56,6 +56,20 @@ func isCacheGlyph(s string) bool {
 	return false
 }
 
+// parseCacheTTL normaliza o TTL do cache para segundos: aceita número puro
+// ("3600"), "1h" e "5m", as formas que o JSON do Claude traz.
+func parseCacheTTL(s string) (int64, error) {
+	unit := int64(1)
+	switch {
+	case strings.HasSuffix(s, "h"):
+		unit, s = 3600, strings.TrimSuffix(s, "h")
+	case strings.HasSuffix(s, "m"):
+		unit, s = 60, strings.TrimSuffix(s, "m")
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n * unit, err
+}
+
 // ageCacheTokens envelhece o token `cache` de todos os panes locais: lê o
 // `herdr pane list` a cada intervalo e publica só quando alguma faixa muda.
 // Roda no processo principal do tray (vivo desde o logon).
@@ -71,7 +85,7 @@ func ageCacheOnce(now int64, read func() map[string]map[string]string, report fu
 	published := 0
 	for pane, tokens := range read() {
 		exp, err1 := strconv.ParseInt(tokens["cache_exp"], 10, 64)
-		ttl, err2 := strconv.ParseInt(tokens["cache_ttl"], 10, 64)
+		ttl, err2 := parseCacheTTL(tokens["cache_ttl"])
 		if err1 != nil || err2 != nil || ttl <= 0 {
 			continue
 		}
