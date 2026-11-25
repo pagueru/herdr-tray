@@ -149,42 +149,26 @@ func TestSessionStoreBlockedIDs(t *testing.T) {
 	}
 }
 
-func TestSessionStoreNewBlockedStatusResetsAck(t *testing.T) {
+// TestSessionStoreFullResnapshotPreservesOtherFields cobre o bug real achado
+// na revisao do oracle: o merge de um "agents" (snapshot completo) comparava
+// contra um mapa NOVO vazio em vez do estado anterior, entao um reconnect
+// (que sempre manda um "agents" completo de novo) apagava os campos que o
+// snapshot nao repete. Title e Label sao observaveis por Snapshot().
+func TestSessionStoreFullResnapshotPreservesOtherFields(t *testing.T) {
 	s := NewSessionStore()
+	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
+		{PaneID: "w1:p1", Status: "blocked", Title: "A", Label: "primeira"},
+	}})
+
+	// Simula reconexao: o relay manda o snapshot completo de novo, sem os
+	// campos que ele nao repete.
 	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
 		{PaneID: "w1:p1", Status: "blocked"},
 	}})
-	s.Ack("w1:p1")
 
-	// Sessao volta a working e bloqueia de novo depois -- precisa piscar de novo.
-	s.ApplyMessage(RelayMessage{Type: "agent_update", Agent: &PanePayload{PaneID: "w1:p1", Status: "working"}})
-	s.ApplyMessage(RelayMessage{Type: "agent_update", Agent: &PanePayload{PaneID: "w1:p1", Status: "blocked"}})
-
-	if s.Snapshot()[0].Acked {
-		t.Fatal("uma nova transicao para blocked deveria resetar Acked")
-	}
-}
-
-// TestSessionStoreSnapshotPreservesAckAcrossFullResnapshot cobre o bug real
-// achado na revisao do oracle: o merge de um "agents" (snapshot completo)
-// comparava contra um mapa NOVO vazio em vez do estado anterior, entao um
-// reconnect (que sempre manda um "agents" completo de novo) apagava Acked de
-// toda sessao ja reconhecida e ela voltava a piscar sem motivo.
-func TestSessionStoreSnapshotPreservesAckAcrossFullResnapshot(t *testing.T) {
-	s := NewSessionStore()
-	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
-		{PaneID: "w1:p1", Status: "blocked", Title: "A"},
-	}})
-	s.Ack("w1:p1")
-
-	// Simula reconexao: o relay manda o snapshot completo de novo, pane
-	// continua blocked (nao houve nova transicao).
-	s.ApplyMessage(RelayMessage{Type: "agents", Agents: []PanePayload{
-		{PaneID: "w1:p1", Status: "blocked", Title: "A"},
-	}})
-
-	if !s.Snapshot()[0].Acked {
-		t.Fatal("um novo snapshot completo com o MESMO status blocked nao deveria resetar Acked")
+	got := s.Snapshot()[0]
+	if got.Title != "A" || got.Label != "primeira" {
+		t.Fatalf("Title=%q Label=%q, esperado preservados de 'A'/'primeira'", got.Title, got.Label)
 	}
 }
 

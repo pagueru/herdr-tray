@@ -7,8 +7,7 @@ import (
 )
 
 // Session é o estado local de um pane, já convertido para os tipos que a
-// janela usa (timestamps do relay chegam em epoch ms; Acked controla o
-// blink da linha bloqueada até o operador selecionar).
+// janela usa (timestamps do relay chegam em epoch ms).
 type Session struct {
 	PaneID       string
 	Agent        string
@@ -21,7 +20,6 @@ type Session struct {
 	// distingue um `done` que ninguém viu de um `done` já resolvido -- ver
 	// Attention().
 	LastSeenAt time.Time
-	Acked      bool
 }
 
 func (s Session) Since() time.Duration {
@@ -49,8 +47,8 @@ func NewSessionStore() *SessionStore {
 // ApplyMessage replica agent_state.py (apply_agent_message): "agents" é um
 // snapshot completo que substitui a LISTA de panes (um pane que sumiu do
 // snapshot é removido), mas cada pane individual faz merge contra o que já
-// tínhamos dele -- nunca contra um registro vazio -- para não perder Acked
-// nem campos não repetidos no snapshot. "agent_update" faz merge de um pane
+// tínhamos dele -- nunca contra um registro vazio -- para não perder campos
+// não repetidos no snapshot. "agent_update" faz merge de um pane
 // só. Qualquer outro Type (ex. "sessions") é ignorado.
 func (s *SessionStore) ApplyMessage(msg RelayMessage) {
 	s.mu.Lock()
@@ -74,10 +72,8 @@ func (s *SessionStore) ApplyMessage(msg RelayMessage) {
 // mergePane aplica um PanePayload sobre o Session existente (zero value se
 // for pane novo). Um update parcial (ex.: só status, sem title) NÃO deve
 // apagar os campos que já tínhamos -- só sobrescreve o que veio preenchido
-// (string não-vazia, epoch ms não-zero). Uma NOVA transição para "blocked"
-// (não estava blocked antes) reseta Acked, para a linha voltar a piscar.
+// (string não-vazia, epoch ms não-zero).
 func (s *SessionStore) mergePane(current Session, p PanePayload) Session {
-	wasBlocked := current.Status == "blocked"
 	current.PaneID = p.PaneID
 	if p.Status != "" {
 		current.Status = p.Status
@@ -97,25 +93,7 @@ func (s *SessionStore) mergePane(current Session, p PanePayload) Session {
 	if p.LastSeenAt != 0 {
 		current.LastSeenAt = time.UnixMilli(p.LastSeenAt)
 	}
-	if current.Status == "blocked" && !wasBlocked {
-		current.Acked = false
-	}
 	return current
-}
-
-// Ack marca uma sessão como reconhecida pelo operador. Continua aqui mesmo
-// depois de a janela nativa sair: o campo Acked é o que impede uma sessão
-// ainda bloqueada de "voltar a piscar" a cada snapshot completo do relay, e a
-// lógica de reset em mergePane (nova transição para blocked) é coberta por
-// testes que nasceram de dois bugs reais -- ver
-// TestSessionStoreSnapshotPreservesAckAcrossFullResnapshot.
-func (s *SessionStore) Ack(paneID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if sess, ok := s.panes[paneID]; ok {
-		sess.Acked = true
-		s.panes[paneID] = sess
-	}
 }
 
 // Snapshot devolve as sessões ordenadas por PaneID (ordem estável para a
@@ -138,8 +116,8 @@ func (s *SessionStore) Snapshot() []Session {
 //   - Unseen:  `done` que o operador ainda não abriu (no relay, `active_at >
 //     seen_at`; no Herdr, o `done` vira `idle` quando a tab é focada).
 //
-// Acked NÃO entra na conta: reconhecer na tela não resolve o bloqueio no
-// agente, então um bloqueado continua pendente até ser respondido.
+// Um bloqueado conta sempre: não há "reconhecido na tela" que resolva o
+// bloqueio no agente -- só a resposta faz a sessão sair de blocked.
 type Attention struct {
 	Blocked int
 	Unseen  int
